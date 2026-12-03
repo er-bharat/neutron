@@ -272,6 +272,9 @@ MainWindow::MainWindow()
     auto *ctrlQ = new QShortcut(QKeySequence("Ctrl+Q"), this);
     connect(ctrlQ, &QShortcut::activated, this, [this] { close(); });
 
+    m_overlay = new LaunchOverlay(m_backdrop);
+    m_overlay->onClosed = [this] { m_carousel->setFocus(); };
+
     m_playTimer.setInterval(5000);
     connect(&m_playTimer, &QTimer::timeout, this, [this] { trackingTick(); });
 
@@ -479,13 +482,16 @@ void MainWindow::trackingTick()
             if (up) {
                 m_playStart = QDateTime::currentSecsSinceEpoch();
                 m_playClock.start();
+                m_overlay->markLaunched();
             } else if (m_waitClock.elapsed() > 10 * 60 * 1000) {
                 stopTracking();
+                m_overlay->finish(cardArea());
             }
             return;
         }
         if (!up) {
             stopTracking();
+            m_overlay->finish(cardArea());
             return;
         }
     }
@@ -870,6 +876,13 @@ void MainWindow::showMenu(int index, QPoint pos)
         remove(index);
 }
 
+// Highlighted card in window coordinates
+QRect MainWindow::cardArea() const
+{
+    const QRect card = m_carousel->selectedCard();
+    return QRect(m_carousel->mapTo(m_backdrop, card.topLeft()), card.size());
+}
+
 // Game launch
 void MainWindow::play(int index)
 {
@@ -906,6 +919,12 @@ void MainWindow::play(int index)
         persist();
         refresh(index);
     };
+    const QString art = game.value("hero").toString();
+    auto showTransition = [this, art, game] {
+        m_overlay->start(cardArea(), m_carousel->selectedImage(),
+                         art.isEmpty() ? game.value("landscape").toString() : art,
+                         game.value("logo").toString(), game.value("name").toString());
+    };
     if (kind == "steam") {
         QProcess steam;
         steam.setProgram(spec.program);
@@ -913,6 +932,7 @@ void MainWindow::play(int index)
         steam.setStandardOutputFile(QProcess::nullDevice());
         steam.setStandardErrorFile(QProcess::nullDevice());
         if (steam.startDetached()) {
+            showTransition();
             m_status->setText("Asked Steam to start " + name);
             startTracking(game.value("id").toString(), game.value("appId").toString());
             markPlayed();
@@ -945,12 +965,13 @@ void MainWindow::play(int index)
                               : name + " exited with an error. Log: " + log);
         stopTracking();
         activateWindow();
-        m_carousel->setFocus();
+        m_overlay->finish(cardArea());
     });
     connect(m_process, &QProcess::errorOccurred, this,
             [this, program = spec.program](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) {
             stopTracking();
+            m_overlay->finish(cardArea());
             m_status->setText("Could not start " + program);
             QMessageBox::warning(this, "Launch failed",
                                  "Could not start " + program + ". Check Settings.");
@@ -958,6 +979,7 @@ void MainWindow::play(int index)
     });
 
     m_status->setText("Running " + name + " (first launch may download files)");
+    showTransition();
     startTracking(m_runningId);
     m_process->start(spec.program, spec.args);
     markPlayed();

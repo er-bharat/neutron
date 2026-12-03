@@ -38,6 +38,8 @@ public:
     void setGames(const QList<QJsonObject> &games, int select);
     int current() const { return m_current; }
     void select(int index);
+    QRect selectedCard() const;
+    QPixmap selectedImage();
 
     std::function<void(int)> onSelected;
     std::function<void(int)> onActivated;
@@ -73,7 +75,7 @@ private:
     QList<QJsonObject> m_games;
     int m_current = 0;
     qreal m_pos = 0.0;
-    qreal m_velocity = 0.0;
+    qreal m_from = 0.0;
     qreal m_intro = 1.0;
     qreal m_wheel = 0.0;
     QTimer m_frame;
@@ -81,4 +83,37 @@ private:
     QVariantAnimation m_logoFade;
     QCache<QString, QPixmap> m_cache;
     QSet<QString> m_pending;
+};
+
+// Game launch and exit transition
+class LaunchOverlay : public QWidget {
+public:
+    explicit LaunchOverlay(QWidget *parent);
+    void start(const QRect &card, const QPixmap &cardImage, const QString &artPath,
+               const QString &logoPath = QString(), const QString &name = QString());
+    void finish(const QRect &card);
+    void markLaunched();
+
+    std::function<void()> onClosed;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void paintEvent(QPaintEvent *) override;
+    void keyPressEvent(QKeyEvent *) override;
+
+private:
+    void animateTo(qreal target);
+
+    QRect m_card;
+    QPixmap m_cardImage, m_art, m_logo;
+    QString m_name;
+    qreal m_progress = 0.0;
+    qreal m_angle = 0.0;
+    bool m_closing = false;
+    bool m_launched = false;
+    qreal m_wheelAlpha = 1.0;
+    QElapsedTimer m_launchClock;
+    quint64 m_token = 0;
+    QVariantAnimation m_zoom;
+    QTimer m_spin;
 };

@@ -9,6 +9,7 @@
 
 class Backdrop;
 class Carousel;
+class LaunchOverlay;
 class PanePage;
 class QHBoxLayout;
 class QLabel;
@@ -38,6 +39,7 @@ private:
     void remove(int index);
     void play(int index);
     void stopGame();
+    QRect cardArea() const;
     void showMenu(int index, QPoint pos);
     void showPage(PanePage *page);
     void closePage();
@@ -65,6 +67,7 @@ private:
     QStackedWidget *m_stack;
     QWidget *m_home;
     Carousel *m_carousel;
+    LaunchOverlay *m_overlay;
     QLabel *m_status;
     QProcess *m_process = nullptr;
     QString m_runningId;

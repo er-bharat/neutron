@@ -8,6 +8,7 @@
 #include <QKeyEvent>
 #include <QLinearGradient>
 #include <QMouseEvent>
+#include <QEasingCurve>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -231,7 +232,7 @@ Carousel::Carousel(QWidget *parent) : QWidget(parent), m_cache(256 * 1024)
     setFocusPolicy(Qt::StrongFocus);
     m_frame.setTimerType(Qt::PreciseTimer);
     connect(&m_frame, &QTimer::timeout, this, [this] { step(); });
-    m_logoFade.setDuration(300);
+    m_logoFade.setDuration(220);
     m_logoFade.setStartValue(0.0);
     m_logoFade.setEndValue(1.0);
     m_logoFade.setEasingCurve(QEasingCurve::OutCubic);
@@ -241,31 +242,26 @@ Carousel::Carousel(QWidget *parent) : QWidget(parent), m_cache(256 * 1024)
     });
 }
 
-// Slide start
+// Slide start: restart the timed move from wherever the row currently is
 void Carousel::startSlide()
 {
+    m_from = m_pos;
+    m_clock.start();
     if (m_frame.isActive())
         return;
     const qreal hz = screen() ? screen()->refreshRate() : 60.0;
-    m_clock.start();
     m_frame.start(qMax(4, int(1000.0 / qMax(30.0, hz))));
 }
 
-// Spring animation frame
+// Timed slide frame: fixed duration, smooth ease-out, no overshoot
 void Carousel::step()
 {
-    const qreal dt = qMin(0.05, m_clock.nsecsElapsed() / 1e9);
-    m_clock.restart();
-    const qreal omega = 18.0;
-    const qreal offset = m_pos - m_current;
-    const qreal temp = (m_velocity + omega * offset) * dt;
-    const qreal decay = std::exp(-omega * dt);
-    m_velocity = (m_velocity - omega * temp) * decay;
-    m_pos = m_current + (offset + temp) * decay;
-
-    if (std::abs(m_pos - m_current) < 0.001 && std::abs(m_velocity) < 0.01) {
+    static constexpr qreal kSlideMs = 260.0;
+    static const QEasingCurve curve(QEasingCurve::OutCubic);
+    const qreal t = qMin(1.0, m_clock.nsecsElapsed() / 1e6 / kSlideMs);
+    m_pos = m_from + (m_current - m_from) * curve.valueForProgress(t);
+    if (t >= 1.0) {
         m_pos = m_current;
-        m_velocity = 0.0;
         m_frame.stop();
     }
     update();
@@ -276,7 +272,6 @@ void Carousel::setGames(const QList<QJsonObject> &games, int select)
 {
     m_games = games;
     m_frame.stop();
-    m_velocity = 0.0;
     m_current = games.isEmpty() ? 0 : qBound(0, select, int(games.size()) - 1);
     m_pos = m_current;
     m_logoFade.stop();
@@ -303,6 +298,23 @@ void Carousel::select(int index)
     m_logoFade.start();
     if (onSelected)
         onSelected(index);
+}
+
+// Highlighted card area
+QRect Carousel::selectedCard() const
+{
+    return m_games.isEmpty() ? QRect(rect().center(), QSize(1, 1))
+                             : cardRect(m_current).toRect();
+}
+
+// Highlighted card artwork
+QPixmap Carousel::selectedImage()
+{
+    if (m_games.isEmpty())
+        return {};
+    const QJsonObject &g = m_games.at(m_current);
+    const QString wide = g.value("landscape").toString();
+    return art(wide.isEmpty() ? g.value("portrait").toString() : wide, landscapeSize(), true);
 }
 
 // Portrait card size
@@ -333,19 +345,22 @@ QRectF Carousel::cardRect(int index) const
     const qreal gap = portrait.height() * 0.05;
     const int lo = int(std::floor(m_pos));
     const qreal t = m_pos - lo;
+    const qreal step = portrait.width() + gap;
 
-    auto focus = [&](int i) { return qMax(0.0, 1.0 - std::abs(i - m_pos)); };
+    // Cards are laid out by cumulative width (the focused card is wider by `extra`).
+    // The scroll anchor is purely linear in m_pos, so every card moves monotonically
+    // while the focus widens/narrows - no cards drifting back and forth.
     auto leftOf = [&](int i) {
-        qreal x = i * (portrait.width() + gap);
+        qreal x = i * step;
         if (i > lo)
             x += extra * (1.0 - t);
         if (i > lo + 1)
             x += extra * t;
         return x;
     };
-    const qreal anchor = leftOf(lo) + (leftOf(lo + 1) - leftOf(lo)) * t;
-    return QRectF(width() * 0.06 + leftOf(index) - anchor, height() * 0.48,
-                  portrait.width() + extra * focus(index), portrait.height());
+    const qreal focus = qMax(0.0, 1.0 - std::abs(index - m_pos));
+    return QRectF(width() * 0.06 + leftOf(index) - m_pos * step, height() * 0.48,
+                  portrait.width() + extra * focus, portrait.height());
 }
 
 // Cached artwork lookup
@@ -412,7 +427,7 @@ void Carousel::paintEvent(QPaintEvent *)
     const QJsonObject &game = m_games.at(m_current);
     const QString name = game.value("name").toString();
 
-    const QRectF logoArea(QPointF(margin - (1.0 - m_intro) * 60, height() * 0.14), logoSize());
+    const QRectF logoArea(QPointF(margin, height() * 0.14), logoSize());
     p.setOpacity(m_intro);
     const QString logoPath = game.value("logo").toString();
     const QPixmap logo = art(logoPath, logoSize(), false);
@@ -576,4 +591,200 @@ void Carousel::wheelEvent(QWheelEvent *e)
         m_wheel -= notches * 120;
         select(m_current - notches);
     }
+}
+
+// Transition setup
+LaunchOverlay::LaunchOverlay(QWidget *parent) : QWidget(parent)
+{
+    setFocusPolicy(Qt::StrongFocus);
+    parent->installEventFilter(this);
+    hide();
+
+    m_zoom.setDuration(420);
+    m_zoom.setEasingCurve(QEasingCurve::InOutCubic);
+    connect(&m_zoom, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_progress = v.toReal();
+        update();
+    });
+    connect(&m_zoom, &QVariantAnimation::finished, this, [this] {
+        if (!m_closing)
+            return;
+        m_spin.stop();
+        hide();
+        if (onClosed)
+            onClosed();
+    });
+
+    m_spin.setInterval(16);
+    connect(&m_spin, &QTimer::timeout, this, [this] {
+        // The game's own window taking focus means it has launched
+        if (!m_launched && !m_closing && m_launchClock.elapsed() > 600
+            && !window()->isActiveWindow())
+            m_launched = true;
+        if (m_launched) {
+            m_wheelAlpha -= 0.08;
+            if (m_wheelAlpha <= 0.0) {
+                m_wheelAlpha = 0.0;
+                m_spin.stop();
+            }
+            update();
+            return;
+        }
+        if (!window()->isActiveWindow())
+            return;
+        m_angle = std::fmod(m_angle + 6.0, 360.0);
+        update();
+    });
+}
+
+// Game is up: fade the loading wheel away
+void LaunchOverlay::markLaunched()
+{
+    if (!isVisible() || m_closing)
+        return;
+    m_launched = true;
+    if (!m_spin.isActive()) {
+        m_wheelAlpha = 0.0;
+        update();
+    }
+}
+
+// Card expands to full screen
+void LaunchOverlay::start(const QRect &card, const QPixmap &cardImage, const QString &artPath,
+                          const QString &logoPath, const QString &name)
+{
+    m_card = card;
+    m_cardImage = cardImage;
+    m_art = QPixmap();
+    m_logo = QPixmap();
+    m_name = name;
+    m_closing = false;
+    m_launched = false;
+    m_wheelAlpha = 1.0;
+    m_launchClock.start();
+    m_progress = 0.0;
+    setGeometry(parentWidget()->rect());
+    show();
+    raise();
+    setFocus();
+    m_spin.start();
+    animateTo(1.0);
+
+    const quint64 token = ++m_token;
+    const QSize target = size() * devicePixelRatioF();
+    if (target.isEmpty())
+        return;
+    if (!artPath.isEmpty()) {
+        runAsync(this, [artPath, target] { return readScaled(artPath, target, true); },
+                 [this, token](const QImage &image) {
+            if (token == m_token) {
+                m_art = QPixmap::fromImage(image);
+                update();
+            }
+        });
+    }
+    if (!logoPath.isEmpty()) {
+        const QSize logoBox(int(width() * 0.34 * devicePixelRatioF()),
+                            int(height() * 0.28 * devicePixelRatioF()));
+        runAsync(this, [logoPath, logoBox] { return readScaled(logoPath, logoBox, false); },
+                 [this, token](const QImage &image) {
+            if (token == m_token) {
+                m_logo = QPixmap::fromImage(image);
+                update();
+            }
+        });
+    }
+}
+
+// Screen shrinks back to the card
+void LaunchOverlay::finish(const QRect &card)
+{
+    if (!isVisible() || m_closing)
+        return;
+    m_card = card;
+    m_closing = true;
+    animateTo(0.0);
+}
+
+// Transition from the current position
+void LaunchOverlay::animateTo(qreal target)
+{
+    m_zoom.stop();
+    m_zoom.setStartValue(m_progress);
+    m_zoom.setEndValue(target);
+    m_zoom.start();
+}
+
+// Follow window size
+bool LaunchOverlay::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == parentWidget() && event->type() == QEvent::Resize)
+        setGeometry(parentWidget()->rect());
+    return QWidget::eventFilter(watched, event);
+}
+
+// Artwork and loading wheel
+void LaunchOverlay::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+
+    const qreal t = m_progress;
+    const QRectF from(m_card), to(rect());
+    const QRectF area(from.x() + (to.x() - from.x()) * t, from.y() + (to.y() - from.y()) * t,
+                      from.width() + (to.width() - from.width()) * t,
+                      from.height() + (to.height() - from.height()) * t);
+    QPainterPath clip;
+    clip.addRoundedRect(area, 8 * (1 - t), 8 * (1 - t));
+    p.setClipPath(clip);
+    p.fillRect(area, QColor(14, 20, 27));
+    drawCover(p, area, m_cardImage);
+    p.setOpacity(t);
+    drawCover(p, area, m_art);
+    p.fillRect(area, QColor(0, 0, 0, 90));
+
+    // Game logo, centred; fades in as the card fills the screen and out as it shrinks
+    p.setClipping(false);
+    const qreal logoOpacity = qBound(0.0, (t - 0.35) / 0.65, 1.0);
+    if (logoOpacity > 0.0) {
+        p.setOpacity(logoOpacity);
+        const QRectF box(0, 0, width() * 0.34, height() * 0.28);
+        if (!m_logo.isNull()) {
+            const QSizeF s = QSizeF(m_logo.size() / m_logo.devicePixelRatioF())
+                                 .scaled(box.size(), Qt::KeepAspectRatio);
+            p.drawPixmap(QRectF(QPointF(width() / 2.0 - s.width() / 2.0,
+                                        height() / 2.0 - s.height() / 2.0), s),
+                         m_logo, QRectF(m_logo.rect()));
+        } else if (!m_name.isEmpty()) {
+            QFont f = p.font();
+            f.setPixelSize(qMax(24, height() / 16));
+            f.setBold(true);
+            p.setFont(f);
+            p.setPen(Qt::white);
+            p.drawText(QRectF(box.translated(width() / 2.0 - box.width() / 2.0,
+                                             height() / 2.0 - box.height() / 2.0)),
+                       Qt::AlignCenter | Qt::TextWordWrap, m_name);
+        }
+        p.setOpacity(1.0);
+    }
+
+    if (m_closing)
+        return;
+    if (m_wheelAlpha <= 0.0)
+        return;
+    p.setOpacity(m_wheelAlpha);
+    const qreal radius = qMax(18.0, height() / 28.0);
+    const QPointF centre(width() / 2.0, height() * 5.0 / 6.0);
+    const QRectF wheel(centre.x() - radius, centre.y() - radius, 2 * radius, 2 * radius);
+    p.setPen(QPen(QColor(255, 255, 255, 50), radius / 5));
+    p.drawEllipse(wheel);
+    p.setPen(QPen(Qt::white, radius / 5, Qt::SolidLine, Qt::RoundCap));
+    p.drawArc(wheel, int(-m_angle * 16), 100 * 16);
+}
+
+// Esc returns to the library
+void LaunchOverlay::keyPressEvent(QKeyEvent *e)
+{
+    if (e->key() == Qt::Key_Escape)
+        finish(m_card);
 }

@@ -67,6 +67,11 @@ The console comes from the file extension. For disc images (`.iso`, `.bin`, `.cu
 Compressed images such as `.chd` and `.rvz` and zipped ROMs usually cannot be read, so keep them in a folder
 named after the console (for example `roms/ps2/`) or set **Console category** in Configure.
 
+## Launch transition
+
+The selected card expands to fill the screen with a loading wheel, and shrinks back when the game closes.
+Press **Esc** to return to the library while a game is running; this does not stop the game.
+
 ## Playtime
 
 Total playtime and the last 3 days (a rolling 72 hours) are shown under the game name and stored in
