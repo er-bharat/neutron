@@ -5,7 +5,7 @@
 #include <QString>
 #include <QStringList>
 
-// Settings and games are plain JSON objects, so a new option only needs a form field.
+// Settings and library storage
 struct Store {
     QJsonObject settings;
     QList<QJsonObject> games;
@@ -18,6 +18,7 @@ struct Store {
     static QString importArt(const QString &gameId, const QString &kind, const QString &source);
 };
 
+// Prepared launch
 struct LaunchSpec {
     QString program;
     QStringList args;
@@ -25,38 +26,36 @@ struct LaunchSpec {
     QString workDir;
 };
 
-// Playtime is kept in each game: a total, plus the sessions of the last 3 days.
+// Playtime tracking
 namespace PlayTime {
-constexpr qint64 kRecentWindow = 3 * 24 * 60 * 60; // rolling 72 hours
-// Safe to call repeatedly for one session; "seconds" is its length so far.
+constexpr qint64 kRecentWindow = 3 * 24 * 60 * 60;
 void record(QJsonObject &game, qint64 start, qint64 seconds, qint64 now);
 qint64 total(const QJsonObject &game);
 qint64 recent(const QJsonObject &game, qint64 now);
 QString format(qint64 seconds);
-// True while Steam is running the game with this App ID.
 bool steamGameRunning(const QString &appId);
 }
 
-// Emulated consoles, used for categories and default emulators.
+// Console detection
 namespace Systems {
+// One console
 struct Info {
     const char *id;
     const char *label;
-    const char *command; // used when Settings has no matching line
+    const char *command;
 };
 const QList<Info> &all();
 QString label(const QString &id);
-QString detect(const QString &romPath); // empty if unknown; may read the file
-// The ROM a game refers to: its file, or the last argument of a custom command.
+QString detect(const QString &romPath);
 QString romPath(const QJsonObject &game);
-QString of(const QJsonObject &game); // user's choice, else the detected value
+QString of(const QJsonObject &game);
 }
 
+// Game launching
 namespace Launcher {
-// "windows", "native", "rom" or "steam"
 QString type(const QJsonObject &game);
+QString expandHome(QString path);
 LaunchSpec build(const QJsonObject &settings, const QJsonObject &game);
-// Points umu's steamrt4 folder at the user's copy. Never deletes real data.
 bool linkRuntime(const QString &runtimeDir, QString *error);
 QString describe(const LaunchSpec &spec);
 }

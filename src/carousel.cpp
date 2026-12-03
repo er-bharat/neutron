@@ -18,7 +18,8 @@
 #include <functional>
 
 namespace {
-// Scale to fill the area, cropping the overflow (CSS "cover").
+
+// Crop-to-fill drawing
 void drawCover(QPainter &p, const QRectF &area, const QPixmap &pm)
 {
     if (pm.isNull() || area.isEmpty())
@@ -29,8 +30,7 @@ void drawCover(QPainter &p, const QRectF &area, const QPixmap &pm)
     p.drawPixmap(area, pm, from);
 }
 
-// Runs work on the thread pool and hands the image back on the GUI thread,
-// unless the receiving widget has gone away.
+// Background image work
 void runAsync(QObject *context, std::function<QImage()> work,
               std::function<void(const QImage &)> done)
 {
@@ -44,8 +44,7 @@ void runAsync(QObject *context, std::function<QImage()> work,
     });
 }
 
-// Worker thread: decode at the needed size. "crop" fills the size exactly,
-// otherwise the image is fitted inside it.
+// Scaled image decoding
 QImage readScaled(const QString &path, const QSize &size, bool crop)
 {
     QImageReader reader(path);
@@ -68,7 +67,7 @@ QImage readScaled(const QString &path, const QSize &size, bool crop)
     return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
-// Worker thread: a ready-to-blit background, shading included.
+// Shaded background rendering
 QImage renderBackdrop(const QString &path, const QSize &size)
 {
     QImage out(size, QImage::Format_RGB32);
@@ -88,7 +87,7 @@ QImage renderBackdrop(const QString &path, const QSize &size)
     return out;
 }
 
-// A bar of keycaps with labels, right-aligned to the given corner.
+// Keycap hint bar
 void drawKeyHints(QPainter &p, const QPointF &bottomRight, qreal maxWidth, int textSize)
 {
     static const QList<QPair<QString, QString>> hints = {
@@ -113,7 +112,6 @@ void drawKeyHints(QPainter &p, const QPointF &bottomRight, qreal maxWidth, int t
     for (const auto &h : hints)
         total += capWidth(h.first) + inner + labels.horizontalAdvance(h.second);
 
-    // Shrink on narrow windows instead of running off the edge.
     p.translate(bottomRight);
     const qreal scale = qMin(1.0, maxWidth / total);
     p.scale(scale, scale);
@@ -127,7 +125,7 @@ void drawKeyHints(QPainter &p, const QPointF &bottomRight, qreal maxWidth, int t
     for (const auto &h : hints) {
         const QRectF key(x, bar.top() + pad, capWidth(h.first), cap);
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(120, 135, 155)); // lower edge gives the cap some depth
+        p.setBrush(QColor(120, 135, 155));
         p.drawRoundedRect(key.translated(0, 2), 6, 6);
         p.setBrush(QColor(232, 238, 245));
         p.drawRoundedRect(key, 6, 6);
@@ -144,12 +142,12 @@ void drawKeyHints(QPainter &p, const QPointF &bottomRight, qreal maxWidth, int t
     }
     p.restore();
 }
-} // namespace
+}
 
+// Background setup
 Backdrop::Backdrop(QWidget *parent) : QWidget(parent)
 {
     setAttribute(Qt::WA_OpaquePaintEvent);
-    // Skip decoding backgrounds that are only scrolled past.
     m_delay.setSingleShot(true);
     m_delay.setInterval(120);
     connect(&m_delay, &QTimer::timeout, this, [this] { load(); });
@@ -164,6 +162,7 @@ Backdrop::Backdrop(QWidget *parent) : QWidget(parent)
     });
 }
 
+// Background change
 void Backdrop::setImage(const QString &path)
 {
     if (path == m_path)
@@ -173,6 +172,7 @@ void Backdrop::setImage(const QString &path)
     m_delay.start();
 }
 
+// Background loading
 void Backdrop::load()
 {
     const QSize target = size() * devicePixelRatioF();
@@ -187,9 +187,9 @@ void Backdrop::load()
     });
 }
 
+// Background cross-fade
 void Backdrop::fadeTo(const QPixmap &next)
 {
-    // Freeze what is on screen now, so interrupting a fade never pops.
     if (!m_to.isNull() && m_mix < 1.0 && !m_from.isNull()) {
         QPixmap now = m_from.scaled(m_to.size());
         QPainter p(&now);
@@ -206,11 +206,13 @@ void Backdrop::fadeTo(const QPixmap &next)
     m_fade.start();
 }
 
+// Background resize
 void Backdrop::resizeEvent(QResizeEvent *)
 {
     m_delay.start();
 }
 
+// Background painting
 void Backdrop::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
@@ -223,6 +225,7 @@ void Backdrop::paintEvent(QPaintEvent *)
     }
 }
 
+// Carousel setup
 Carousel::Carousel(QWidget *parent) : QWidget(parent), m_cache(256 * 1024)
 {
     setFocusPolicy(Qt::StrongFocus);
@@ -238,21 +241,22 @@ Carousel::Carousel(QWidget *parent) : QWidget(parent), m_cache(256 * 1024)
     });
 }
 
+// Slide start
 void Carousel::startSlide()
 {
     if (m_frame.isActive())
-        return; // keep the current speed and just head for the new target
+        return;
     const qreal hz = screen() ? screen()->refreshRate() : 60.0;
     m_clock.start();
     m_frame.start(qMax(4, int(1000.0 / qMax(30.0, hz))));
 }
 
-// Critically damped spring: no overshoot, and independent of the frame rate.
+// Spring animation frame
 void Carousel::step()
 {
     const qreal dt = qMin(0.05, m_clock.nsecsElapsed() / 1e9);
     m_clock.restart();
-    const qreal omega = 18.0; // higher is snappier
+    const qreal omega = 18.0;
     const qreal offset = m_pos - m_current;
     const qreal temp = (m_velocity + omega * offset) * dt;
     const qreal decay = std::exp(-omega * dt);
@@ -267,10 +271,11 @@ void Carousel::step()
     update();
 }
 
+// Card list update
 void Carousel::setGames(const QList<QJsonObject> &games, int select)
 {
     m_games = games;
-    m_frame.stop(); // cached images stay: imported art has unique file names
+    m_frame.stop();
     m_velocity = 0.0;
     m_current = games.isEmpty() ? 0 : qBound(0, select, int(games.size()) - 1);
     m_pos = m_current;
@@ -282,6 +287,7 @@ void Carousel::setGames(const QList<QJsonObject> &games, int select)
     update();
 }
 
+// Card selection
 void Carousel::select(int index)
 {
     if (m_games.isEmpty())
@@ -299,30 +305,34 @@ void Carousel::select(int index)
         onSelected(index);
 }
 
+// Portrait card size
 QSizeF Carousel::portraitSize() const
 {
     const qreal h = height() * 0.34;
     return QSizeF(h * 600.0 / 900.0, h);
 }
 
+// Landscape card size
 QSizeF Carousel::landscapeSize() const
 {
     const qreal h = height() * 0.34;
     return QSizeF(h * 920.0 / 430.0, h);
 }
 
+// Logo area size
 QSizeF Carousel::logoSize() const
 {
     return QSizeF(width() * 0.34, height() * 0.28);
 }
 
+// Card position
 QRectF Carousel::cardRect(int index) const
 {
     const QSizeF portrait = portraitSize();
     const qreal extra = landscapeSize().width() - portrait.width();
     const qreal gap = portrait.height() * 0.05;
     const int lo = int(std::floor(m_pos));
-    const qreal t = m_pos - lo; // share of the wide card moved from lo to lo + 1
+    const qreal t = m_pos - lo;
 
     auto focus = [&](int i) { return qMax(0.0, 1.0 - std::abs(i - m_pos)); };
     auto leftOf = [&](int i) {
@@ -338,6 +348,7 @@ QRectF Carousel::cardRect(int index) const
                   portrait.width() + extra * focus(index), portrait.height());
 }
 
+// Cached artwork lookup
 QPixmap Carousel::art(const QString &path, const QSizeF &size, bool crop)
 {
     const QSize target = (size * devicePixelRatioF()).toSize();
@@ -351,7 +362,6 @@ QPixmap Carousel::art(const QString &path, const QSizeF &size, bool crop)
         runAsync(this, [path, target, crop] { return readScaled(path, target, crop); },
                  [this, key](const QImage &image) {
             m_pending.remove(key);
-            // A failed load is cached too, so it is not retried every frame.
             m_cache.insert(key, new QPixmap(QPixmap::fromImage(image)),
                            int(image.sizeInBytes() / 1024) + 1);
             update();
@@ -360,7 +370,7 @@ QPixmap Carousel::art(const QString &path, const QSizeF &size, bool crop)
     return {};
 }
 
-// Load the neighbours before they scroll into view.
+// Neighbour artwork preload
 void Carousel::preload()
 {
     const int last = qMin(int(m_games.size()) - 1, m_current + 8);
@@ -375,12 +385,14 @@ void Carousel::preload()
     }
 }
 
+// Carousel resize
 void Carousel::resizeEvent(QResizeEvent *)
 {
     m_cache.clear();
     preload();
 }
 
+// Home screen painting
 void Carousel::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
@@ -400,7 +412,6 @@ void Carousel::paintEvent(QPaintEvent *)
     const QJsonObject &game = m_games.at(m_current);
     const QString name = game.value("name").toString();
 
-    // Logo (or title) slides in from the left when the selection changes.
     const QRectF logoArea(QPointF(margin - (1.0 - m_intro) * 60, height() * 0.14), logoSize());
     p.setOpacity(m_intro);
     const QString logoPath = game.value("logo").toString();
@@ -446,7 +457,7 @@ void Carousel::paintEvent(QPaintEvent *)
         const QPixmap &first = tall.isNull() ? wide : tall;
         const QPixmap &second = wide.isNull() ? tall : wide;
         drawCover(p, r, first);
-        p.setOpacity(focus); // cross-fade portrait to landscape
+        p.setOpacity(focus);
         drawCover(p, r, second);
         p.setOpacity(1.0);
 
@@ -486,6 +497,7 @@ void Carousel::paintEvent(QPaintEvent *)
                  qMax(12, height() / 60));
 }
 
+// Card under pointer
 int Carousel::hit(const QPointF &p) const
 {
     for (int i = 0; i < m_games.size(); ++i)
@@ -494,12 +506,14 @@ int Carousel::hit(const QPointF &p) const
     return -1;
 }
 
+// Card menu request
 void Carousel::openMenu(int index, QPoint globalPos)
 {
     if (onMenu && index >= 0 && index < m_games.size())
         onMenu(index, globalPos);
 }
 
+// Home screen keys
 void Carousel::keyPressEvent(QKeyEvent *e)
 {
     const bool menuKey = e->key() == Qt::Key_Menu
@@ -533,6 +547,7 @@ void Carousel::keyPressEvent(QKeyEvent *e)
     }
 }
 
+// Mouse selection
 void Carousel::mousePressEvent(QMouseEvent *e)
 {
     setFocus();
@@ -544,13 +559,14 @@ void Carousel::mousePressEvent(QMouseEvent *e)
         openMenu(i, e->globalPosition().toPoint());
 }
 
+// Double-click launch
 void Carousel::mouseDoubleClickEvent(QMouseEvent *e)
 {
-    // The first click already moved the row, so launch the selected card.
     if (e->button() == Qt::LeftButton && !m_games.isEmpty() && onActivated)
         onActivated(m_current);
 }
 
+// Wheel scrolling
 void Carousel::wheelEvent(QWheelEvent *e)
 {
     const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();

@@ -9,9 +9,8 @@
 class QFormLayout;
 class QPushButton;
 class QScrollArea;
-class QVBoxLayout;
 
-// Two-pane editor: categories on the left, fields on the right.
+// Two-pane editor
 class PanePage : public QWidget {
 public:
     PanePage(const QString &title, const QJsonObject &values, QWidget *parent = nullptr);
@@ -24,7 +23,7 @@ public:
     void check(const QString &key, const QString &label);
     void choice(const QString &key, const QString &label,
                 const QList<QPair<QString, QString>> &items);
-    void toggle(const QString &key, const QString &label); // default / on / off
+    void toggle(const QString &key, const QString &label);
     void multiline(const QString &key, const QString &label, const QString &hint);
     void preview(const QString &label, std::function<QString(const QJsonObject &)> make);
 
@@ -37,7 +36,6 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    // The focusable widgets of one form row, left to right.
     using Row = QList<QWidget *>;
     void addRow(const Row &row);
     void focusList();
@@ -45,7 +43,7 @@ private:
     void switchPane(int step);
     bool locate(QWidget *w, int *row, int *column) const;
 
-    std::vector<QList<Row>> m_rows; // per pane
+    std::vector<QList<Row>> m_rows;
     std::vector<QScrollArea *> m_scrolls;
     QPushButton *m_cancel = nullptr;
     QPushButton *m_save = nullptr;

@@ -15,6 +15,7 @@
 namespace {
 const char *kApi = "https://www.steamgriddb.com/api/v2";
 
+// Network request with timeout and user agent
 QNetworkRequest request(const QUrl &url)
 {
     QNetworkRequest r(url);
@@ -23,9 +24,9 @@ QNetworkRequest request(const QUrl &url)
     return r;
 }
 
+// SteamGridDB query for one artwork kind
 QString endpoint(const QString &kind, int id)
 {
-    // PNG and JPEG only, so Qt needs no extra image plugins.
     const QString common = "&types=static&nsfw=false&humor=false";
     const QString both = "&mimes=image/png,image/jpeg" + common;
     const QString game = "/game/" + QString::number(id);
@@ -37,8 +38,9 @@ QString endpoint(const QString &kind, int id)
         return "/heroes" + game + "?dimensions=1920x620,3840x1240" + both;
     return "/logos" + game + "?mimes=image/png" + common;
 }
-} // namespace
+}
 
+// Search title from a file name
 QString cleanTitle(QString name)
 {
     static const QRegularExpression brackets("[\\(\\[\\{].*?[\\)\\]\\}]");
@@ -57,13 +59,14 @@ QString cleanTitle(QString name)
     return name.isEmpty() ? original : name;
 }
 
+// Downloader construction
 ArtFetcher::ArtFetcher(QObject *parent) : QObject(parent) {}
 
+// Authorized API call
 void ArtFetcher::get(const QString &path, std::function<void(QJsonArray, QString)> done)
 {
     QNetworkRequest r = request(QUrl(kApi + path));
     r.setRawHeader("Authorization", "Bearer " + m_key.toUtf8());
-    // The key must never follow a redirect to another host.
     r.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                    QNetworkRequest::SameOriginRedirectPolicy);
     QNetworkReply *reply = m_net.get(r);
@@ -82,6 +85,7 @@ void ArtFetcher::get(const QString &path, std::function<void(QJsonArray, QString
     });
 }
 
+// Game search
 void ArtFetcher::search(const QString &term, std::function<void(Matches, QString)> done)
 {
     const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(term));
@@ -95,6 +99,7 @@ void ArtFetcher::search(const QString &term, std::function<void(Matches, QString
     });
 }
 
+// Job queueing
 void ArtFetcher::enqueue(const Job &job)
 {
     m_queue.enqueue(job);
@@ -102,6 +107,7 @@ void ArtFetcher::enqueue(const Job &job)
         next();
 }
 
+// Next queued job
 void ArtFetcher::next()
 {
     if (m_queue.isEmpty()) {
@@ -126,6 +132,7 @@ void ArtFetcher::next()
     });
 }
 
+// Image download
 void ArtFetcher::fetchKind(int index)
 {
     if (index >= m_job.kinds.size())
@@ -138,9 +145,9 @@ void ArtFetcher::fetchKind(int index)
         const QUrl url(data.isEmpty() ? QString()
                                       : data.first().toObject().value("url").toString());
         if (url.scheme() != "https")
-            return fetchKind(index + 1); // nothing available for this kind
+            return fetchKind(index + 1);
 
-        QNetworkReply *reply = m_net.get(request(url)); // CDN: no API key
+        QNetworkReply *reply = m_net.get(request(url));
         connect(reply, &QNetworkReply::finished, this, [this, reply, index, kind, url] {
             reply->deleteLater();
             const QByteArray bytes = reply->readAll();
@@ -167,6 +174,7 @@ void ArtFetcher::fetchKind(int index)
     });
 }
 
+// Job completion
 void ArtFetcher::finish(const QString &message)
 {
     if (onFinished)

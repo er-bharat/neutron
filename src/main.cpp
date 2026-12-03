@@ -2,6 +2,7 @@
 
 #include <QApplication>
 
+// Application stylesheet
 static const char *kStyle = R"(
 QWidget { color: #e8eef5; font-size: 17px; }
 QLabel#heading { font-size: 32px; font-weight: bold; }
@@ -22,6 +23,7 @@ QMenu::item { padding: 10px 36px; border-radius: 4px; }
 QMenu::item:selected { background: #1a9fff; }
 )";
 
+// Application entry
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);

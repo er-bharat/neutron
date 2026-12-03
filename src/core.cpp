@@ -14,8 +14,18 @@
 #include <QStandardPaths>
 #include <QUuid>
 
+// Home directory expansion
+QString Launcher::expandHome(QString path)
+{
+    path = path.trimmed();
+    if (path == "~" || path.startsWith("~/"))
+        path.replace(0, 1, QDir::homePath());
+    return path;
+}
+
 namespace PlayTime {
 
+// Session recording
 void record(QJsonObject &game, qint64 start, qint64 seconds, qint64 now)
 {
     QJsonArray kept;
@@ -28,18 +38,20 @@ void record(QJsonObject &game, qint64 start, qint64 seconds, qint64 now)
         if (from == start)
             already = length;
         else if (from + length > now - kRecentWindow)
-            kept.append(s); // older sessions only live on in the total
+            kept.append(s);
     }
     kept.append(QJsonObject{{"start", double(start)}, {"secs", double(seconds)}});
     game.insert("sessions", kept);
     game.insert("playSeconds", double(total(game) + seconds - already));
 }
 
+// All-time playtime
 qint64 total(const QJsonObject &game)
 {
     return qint64(game.value("playSeconds").toDouble());
 }
 
+// Last 3 days playtime
 qint64 recent(const QJsonObject &game, qint64 now)
 {
     qint64 sum = 0;
@@ -48,12 +60,12 @@ qint64 recent(const QJsonObject &game, qint64 now)
         const QJsonObject s = v.toObject();
         const qint64 from = qint64(s.value("start").toDouble());
         const qint64 to = from + qint64(s.value("secs").toDouble());
-        // Only the part of a session inside the window counts.
         sum += qMax<qint64>(0, qMin(to, now) - qMax(from, now - kRecentWindow));
     }
     return sum;
 }
 
+// Playtime text
 QString format(qint64 seconds)
 {
     if (seconds < 60)
@@ -64,9 +76,9 @@ QString format(qint64 seconds)
     return QString("%1 h %2 min").arg(minutes / 60).arg(minutes % 60);
 }
 
+// Steam game process check
 bool steamGameRunning(const QString &appId)
 {
-    // Steam wraps every game in: reaper SteamLaunch AppId=<id> -- ...
     const QByteArray wanted = "AppId=" + appId.toUtf8();
     const QStringList entries = QDir("/proc").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString &pid : entries) {
@@ -82,18 +94,21 @@ bool steamGameRunning(const QString &appId)
     return false;
 }
 
-} // namespace PlayTime
+}
 
+// Library file path
 QString Store::configFile()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) + "/library.json";
 }
 
+// Artwork folder
 QString Store::artDir(const QString &gameId)
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/art/" + gameId;
 }
 
+// Library loading
 void Store::load()
 {
     settings = QJsonObject{{"umuRun", "umu-run"}, {"fullscreen", true}, {"gsWidth", "1920"},
@@ -110,7 +125,6 @@ void Store::load()
     QJsonParseError err;
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
     if (err.error != QJsonParseError::NoError) {
-        // Keep the unreadable file so the next save cannot destroy the library.
         QFile::copy(configFile(), configFile() + ".broken-"
                     + QString::number(QDateTime::currentSecsSinceEpoch()));
         return;
@@ -124,6 +138,7 @@ void Store::load()
         games.append(v.toObject());
 }
 
+// Library saving
 bool Store::save() const
 {
     QDir().mkpath(QFileInfo(configFile()).absolutePath());
@@ -136,10 +151,10 @@ bool Store::save() const
     f.write(QJsonDocument(QJsonObject{{"settings", settings}, {"games", list}}).toJson());
     if (!f.commit())
         return false;
-    // The file holds the SteamGridDB key.
     return QFile::setPermissions(configFile(), QFile::ReadOwner | QFile::WriteOwner);
 }
 
+// New game entry
 QJsonObject Store::newGame(const QString &exePath)
 {
     const QFileInfo info(exePath);
@@ -153,15 +168,15 @@ QJsonObject Store::newGame(const QString &exePath)
                        {"exe", info.absoluteFilePath()}};
 }
 
+// Artwork import
 QString Store::importArt(const QString &gameId, const QString &kind, const QString &source)
 {
     if (source.isEmpty())
         return {};
     const QString dir = artDir(gameId);
     if (QFileInfo(source).absolutePath() == dir)
-        return source; // already imported
+        return source;
     QDir().mkpath(dir);
-    // A unique name means pixmap caches never show a stale image.
     const QString dest = QString("%1/%2-%3.%4").arg(dir, kind)
                              .arg(QDateTime::currentMSecsSinceEpoch())
                              .arg(QFileInfo(source).suffix().toLower());
@@ -170,22 +185,14 @@ QString Store::importArt(const QString &gameId, const QString &kind, const QStri
 
 namespace {
 
-QString expand(QString path)
-{
-    path = path.trimmed();
-    if (path == "~" || path.startsWith("~/"))
-        path.replace(0, 1, QDir::homePath());
-    return path;
-}
-
-// Per-game value if set, otherwise the global default.
+// Per-game or default value
 QString pick(const QJsonObject &game, const QJsonObject &settings, const QString &key)
 {
     const QString v = game.value(key).toString().trimmed();
     return v.isEmpty() ? settings.value(key).toString().trimmed() : v;
 }
 
-// Per-game values are "" (inherit), "on" or "off". Global values are booleans.
+// Per-game or default switch
 bool flag(const QJsonObject &game, const QJsonObject &settings, const QString &key)
 {
     const QString v = game.value(key).toString();
@@ -196,7 +203,7 @@ bool flag(const QJsonObject &game, const QJsonObject &settings, const QString &k
     return settings.value(key).toBool();
 }
 
-// Accepts KEY=VALUE lines, with optional "export " and surrounding quotes.
+// Environment exports
 void applyExports(QProcessEnvironment &env, const QString &text)
 {
     static const QRegularExpression line(
@@ -214,6 +221,7 @@ void applyExports(QProcessEnvironment &env, const QString &text)
     }
 }
 
+// Gamescope arguments
 QStringList gamescopeArgs(const QJsonObject &game, const QJsonObject &s)
 {
     const QString custom = game.value("gamescopeArgs").toString().trimmed();
@@ -242,8 +250,7 @@ QStringList gamescopeArgs(const QJsonObject &game, const QJsonObject &s)
     return a;
 }
 
-// The command for a ROM: the game's own, else the one listed for its extension.
-// "{rom}" marks where the file goes; without it the file is appended.
+// Emulator command
 QStringList emulatorCommand(const QJsonObject &game, const QJsonObject &s, const QString &rom)
 {
     QString line = game.value("emulator").toString().trimmed();
@@ -257,7 +264,7 @@ QStringList emulatorCommand(const QJsonObject &game, const QJsonObject &s, const
         }
     }
     const QString system = Systems::of(game);
-    if (line.isEmpty()) { // a line such as "ps2=pcsx2-qt" covers a whole system
+    if (line.isEmpty()) {
         const QStringList lines = s.value("emulators").toString().split('\n');
         for (const QString &l : lines) {
             const int eq = int(l.indexOf('='));
@@ -276,7 +283,7 @@ QStringList emulatorCommand(const QJsonObject &game, const QJsonObject &s, const
     bool placed = false;
     for (QString &part : cmd) {
         placed = placed || part.contains("{rom}");
-        part = expand(part);
+        part = Launcher::expandHome(part);
         part.replace("{rom}", rom);
     }
     if (!placed)
@@ -284,10 +291,11 @@ QStringList emulatorCommand(const QJsonObject &game, const QJsonObject &s, const
     return cmd;
 }
 
-} // namespace
+}
 
 namespace Systems {
 
+// Console table
 const QList<Info> &all()
 {
     static const QList<Info> list{
@@ -316,6 +324,7 @@ const QList<Info> &all()
     return list;
 }
 
+// Console name
 QString label(const QString &id)
 {
     for (const Info &s : all())
@@ -326,7 +335,7 @@ QString label(const QString &id)
 
 namespace {
 
-// Extensions that belong to exactly one system.
+// Console by extension
 QString byExtension(const QString &ext)
 {
     static const QHash<QString, QString> map{
@@ -343,13 +352,14 @@ QString byExtension(const QString &ext)
     return map.value(ext);
 }
 
+// Disc image formats
 bool isDiscImage(const QString &ext)
 {
     static const QStringList list{"iso", "bin", "cue", "img", "chd", "mdf", "m3u", "rvz", "ciso"};
     return list.contains(ext);
 }
 
-// Looks for the markers each console writes into its discs.
+// Console by file header
 QString sniff(const QString &path)
 {
     QFile f(path);
@@ -373,7 +383,7 @@ QString sniff(const QString &path)
     return QString::fromStdString(discid::playstation(QFile::encodeName(path).toStdString()));
 }
 
-// The data file named by a .cue sheet or .m3u playlist.
+// First file of a cue or playlist
 QString firstReferenced(const QString &path, const QString &ext)
 {
     QFile f(path);
@@ -393,7 +403,7 @@ QString firstReferenced(const QString &path, const QString &ext)
     return name.isEmpty() ? name : QDir(QFileInfo(path).absolutePath()).absoluteFilePath(name);
 }
 
-// Last resort: a parent folder named after the console, e.g. ~/roms/ps2/.
+// Console by folder name
 QString byFolder(const QString &path)
 {
     static const QHash<QString, QString> aliases{
@@ -413,11 +423,12 @@ QString byFolder(const QString &path)
     return {};
 }
 
-} // namespace
+}
 
+// Console detection
 QString detect(const QString &romPath)
 {
-    QString path = expand(romPath);
+    QString path = Launcher::expandHome(romPath);
     QString ext = QFileInfo(path).suffix().toLower();
     const QString direct = byExtension(ext);
     if (!direct.isEmpty())
@@ -430,12 +441,13 @@ QString detect(const QString &romPath)
         data = firstReferenced(data, ext);
         ext = QFileInfo(data).suffix().toLower();
     }
-    QString found = sniff(data); // compressed formats such as chd will not match
+    QString found = sniff(data);
     if (found.isEmpty())
         found = byFolder(path);
     return found;
 }
 
+// ROM used by an entry
 QString romPath(const QJsonObject &game)
 {
     const QString type = Launcher::type(game);
@@ -450,6 +462,7 @@ QString romPath(const QJsonObject &game)
     return !byExtension(ext).isEmpty() || isDiscImage(ext) ? args.last() : QString();
 }
 
+// Effective console
 QString of(const QJsonObject &game)
 {
     const QString chosen = game.value("system").toString();
@@ -463,14 +476,16 @@ QString of(const QJsonObject &game)
     return found;
 }
 
-} // namespace Systems
+}
 
+// Entry type
 QString Launcher::type(const QJsonObject &game)
 {
     const QString t = game.value("type").toString();
-    return t.isEmpty() ? QStringLiteral("windows") : t; // older libraries have no type
+    return t.isEmpty() ? QStringLiteral("windows") : t;
 }
 
+// Launch command and environment
 LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
 {
     LaunchSpec spec;
@@ -479,28 +494,27 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
 
     const QString kind = type(g);
     const bool windows = kind == "windows";
-    const QString exe = expand(g.value("exe").toString());
-    spec.workDir = expand(g.value("workDir").toString());
+    const QString exe = Launcher::expandHome(g.value("exe").toString());
+    spec.workDir = Launcher::expandHome(g.value("workDir").toString());
     if (spec.workDir.isEmpty())
         spec.workDir = exe.contains('/') ? QFileInfo(exe).absolutePath() : QDir::homePath();
 
-    // Steam starts the game itself, so wrappers and variables would not reach it.
     if (kind == "steam") {
         QStringList cmd = QProcess::splitCommand(s.value("steamCmd").toString());
         if (cmd.isEmpty())
             cmd << "steam";
-        spec.program = expand(cmd.takeFirst());
+        spec.program = Launcher::expandHome(cmd.takeFirst());
         spec.args = cmd << "-applaunch" << g.value("appId").toString();
         return spec;
     }
 
     if (windows) {
-        const QString proton = expand(pick(g, s, "protonPath"));
+        const QString proton = Launcher::expandHome(pick(g, s, "protonPath"));
         if (!proton.isEmpty())
             env.insert("PROTONPATH", proton);
 
-        QString prefix = expand(g.value("prefix").toString());
-        const QString root = expand(s.value("prefixRoot").toString());
+        QString prefix = Launcher::expandHome(g.value("prefix").toString());
+        const QString root = Launcher::expandHome(s.value("prefixRoot").toString());
         if (prefix.isEmpty() && !root.isEmpty())
             prefix = root + "/" + g.value("id").toString();
         if (!prefix.isEmpty())
@@ -529,7 +543,6 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
         setIf("wayland", "PROTON_ENABLE_WAYLAND", "1");
     }
 
-    // Global exports first so that per-game exports win.
     applyExports(env, s.value("env").toString());
     applyExports(env, g.value("env").toString());
 
@@ -537,33 +550,26 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
     const bool gamescope = flag(g, s, "gamescope");
     const bool mangohud = flag(g, s, "mangohud");
     if (gamescope) {
-        QString bin = expand(s.value("gamescopeBin").toString());
+        QString bin = Launcher::expandHome(s.value("gamescopeBin").toString());
         cmd << (bin.isEmpty() ? QStringLiteral("gamescope") : bin) << gamescopeArgs(g, s) << "--";
     }
 
-    // The mangohud command covers both Vulkan and OpenGL (WineD3D, many native games).
-    // It goes after "--" so it applies to the game, not to gamescope.
-    const QStringList wrapper = QProcess::splitCommand(pick(g, s, "wrapper"));
-    if (mangohud && (wrapper.isEmpty() || QFileInfo(wrapper.first()).fileName() != "mangohud")) {
-        if (!QStandardPaths::findExecutable("mangohud").isEmpty())
-            cmd << "mangohud";
-        else
-            env.insert("MANGOHUD", "1");
-    }
+    if (mangohud)
+        cmd << "mangohud";
     if (flag(g, s, "gamemode"))
         cmd << "gamemoderun";
-    cmd << wrapper;
+    cmd << QProcess::splitCommand(pick(g, s, "wrapper"));
     QStringList extra = QProcess::splitCommand(g.value("args").toString());
     if (windows) {
-        const QString umu = expand(s.value("umuRun").toString());
+        const QString umu = Launcher::expandHome(s.value("umuRun").toString());
         cmd << (umu.isEmpty() ? QStringLiteral("umu-run") : umu) << exe;
     } else {
         for (QString &a : extra)
-            a = expand(a); // there is no shell to expand "~"
+            a = Launcher::expandHome(a);
         if (kind == "rom") {
             const QStringList emulator = emulatorCommand(g, s, exe);
             if (emulator.isEmpty())
-                return spec; // empty program: no emulator configured
+                return spec;
             cmd << emulator;
         } else {
             cmd << exe;
@@ -576,16 +582,17 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
     return spec;
 }
 
+// steamrt4 folder link
 bool Launcher::linkRuntime(const QString &runtimeDir, QString *error)
 {
-    const QString target = QDir::cleanPath(expand(runtimeDir));
+    const QString target = QDir::cleanPath(Launcher::expandHome(runtimeDir));
     const QString base =
         QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/umu";
     const QString link = base + "/steamrt4";
     const QFileInfo current(link);
 
     if (runtimeDir.trimmed().isEmpty())
-        return true; // leave whatever is there alone
+        return true;
     if (target == link)
         return true;
     if (!QFileInfo(target).isDir()) {
@@ -595,7 +602,7 @@ bool Launcher::linkRuntime(const QString &runtimeDir, QString *error)
     if (current.isSymLink()) {
         if (current.symLinkTarget() == target)
             return true;
-        QFile::remove(link); // removes the link only
+        QFile::remove(link);
     } else if (current.exists()) {
         *error = link + " is a real folder. Move or rename it first, then save again.";
         return false;
@@ -607,6 +614,7 @@ bool Launcher::linkRuntime(const QString &runtimeDir, QString *error)
     return true;
 }
 
+// Launch preview text
 QString Launcher::describe(const LaunchSpec &spec)
 {
     QStringList out;

@@ -7,7 +7,6 @@
 #include <QCloseEvent>
 #include <QCollator>
 #include <QDateTime>
-#include <QJsonArray>
 #include <QDir>
 #include <QFile>
 #include <QLineEdit>
@@ -38,7 +37,7 @@
 namespace {
 enum class Glyph { Sort, Search, Add, Settings, Power };
 
-// Drawn here so the icons do not depend on the system icon theme.
+// Toolbar icons
 QIcon glyphIcon(Glyph glyph)
 {
     QPixmap pm(96, 96);
@@ -74,7 +73,6 @@ QIcon glyphIcon(Glyph glyph)
         }
         break;
     case Glyph::Power:
-        // Angles are in 1/16 degree; the gap is at the top.
         p.drawArc(QRectF(-31, -28, 62, 62), 125 * 16, 290 * 16);
         p.drawLine(0, -37, 0, -3);
         break;
@@ -83,6 +81,7 @@ QIcon glyphIcon(Glyph glyph)
     return QIcon(pm);
 }
 
+// Round toolbar button
 QPushButton *iconButton(Glyph glyph, const QString &tip)
 {
     auto *button = new QPushButton;
@@ -92,7 +91,7 @@ QPushButton *iconButton(Glyph glyph, const QString &tip)
     button->setToolTip(tip);
     button->setAccessibleName(tip);
     button->setCursor(Qt::PointingHandCursor);
-    button->setFocusPolicy(Qt::NoFocus); // keep arrow keys on the carousel
+    button->setFocusPolicy(Qt::NoFocus);
     button->setStyleSheet(
         "QPushButton { background: rgba(14,20,27,170); border: 2px solid rgba(255,255,255,35);"
         " border-radius: 26px; padding: 0; }"
@@ -100,6 +99,8 @@ QPushButton *iconButton(Glyph glyph, const QString &tip)
         "QPushButton:pressed { background: #1478c4; }");
     return button;
 }
+
+// Entry category
 QString categoryOf(const QJsonObject &game)
 {
     const QString type = Launcher::type(game);
@@ -112,6 +113,7 @@ QString categoryOf(const QJsonObject &game)
     return "linux";
 }
 
+// Category name
 QString categoryLabel(const QString &id)
 {
     if (id == "umu") return "UMU";
@@ -121,7 +123,7 @@ QString categoryLabel(const QString &id)
     return "All";
 }
 
-// Replaces a row of tabs. Old buttons are deleted later: one may be mid-click.
+// Category tab row
 void fillTabs(QHBoxLayout *bar, const QStringList &ids, const QString &current,
               std::function<QString(const QString &)> label,
               std::function<void(const QString &)> choose)
@@ -150,7 +152,8 @@ void fillTabs(QHBoxLayout *bar, const QStringList &ids, const QString &current,
     }
     bar->addStretch();
 }
-// Id stored in settings, and the menu label.
+
+// Sort options
 const QList<QPair<QString, QString>> &sortModes()
 {
     static const QList<QPair<QString, QString>> modes{
@@ -160,8 +163,9 @@ const QList<QPair<QString, QString>> &sortModes()
         {"most", "Most played (all time)"}, {"most3", "Most played (last 3 days)"}};
     return modes;
 }
-} // namespace
+}
 
+// Home screen construction
 MainWindow::MainWindow()
 {
     setWindowTitle("umu Big Picture");
@@ -206,7 +210,6 @@ MainWindow::MainWindow()
         bar->addWidget(b);
     bar->addWidget(clock);
     layout->addLayout(bar);
-    // Each row gets its own widget so its height stays fixed when empty.
     for (QHBoxLayout **row : {&m_categoryBar, &m_systemBar}) {
         auto *holder = new QWidget;
         holder->setFixedHeight(42);
@@ -239,7 +242,6 @@ MainWindow::MainWindow()
     m_carousel->onCategory = [this](int step) { stepCategory(step); };
     m_carousel->onSystem = [this](int step) { stepSystem(step); };
 
-    // Scoped to the home screen, so config pages keep their own Esc.
     auto *find = new QShortcut(QKeySequence::Find, m_home);
     find->setContext(Qt::WidgetWithChildrenShortcut);
     connect(find, &QShortcut::activated, this, [this] { openSearch(); });
@@ -281,16 +283,18 @@ MainWindow::MainWindow()
         m_status->setText(message);
     };
 
-    detectSystems(); // also categorizes libraries from older versions
+    detectSystems();
     refresh(-1);
     m_carousel->setFocus();
 }
 
+// Running game check
 bool MainWindow::running() const
 {
     return m_process && m_process->state() != QProcess::NotRunning;
 }
 
+// Filtered and sorted list
 void MainWindow::refresh(int select)
 {
     buildTabs();
@@ -310,8 +314,6 @@ void MainWindow::refresh(int select)
     QList<QJsonObject> shown;
     for (int i : std::as_const(m_visible))
         shown.append(m_store.games.at(i));
-    // Keep the wanted game highlighted. -1 means start at the first card; a game
-    // that is not listed (removed or filtered out) keeps the current position.
     int position = int(m_visible.indexOf(select));
     if (position < 0)
         position = select < 0 ? 0 : qMin(previous, qMax(0, int(shown.size()) - 1));
@@ -321,29 +323,24 @@ void MainWindow::refresh(int select)
     m_carousel->setGames(shown, position);
 }
 
-// Reading disc images takes a moment, so the result is stored with the game.
+// Console detection for new entries
 void MainWindow::detectSystems()
 {
     bool changed = false;
     for (QJsonObject &game : m_store.games) {
-        // Bump the number whenever detection changes, so old results are redone.
-        constexpr int kDetector = 2;
-        if (game.contains("detected") && game.value("detector").toInt() == kDetector)
+        if (game.contains("detected"))
             continue;
         const QString rom = Systems::romPath(game);
-        // Leave unreachable files (unplugged drive) to be checked next start.
-        if (!rom.isEmpty() && !QFileInfo::exists(rom.startsWith("~/")
-                                  ? QDir::homePath() + rom.mid(1) : rom))
+        if (!rom.isEmpty() && !QFileInfo::exists(Launcher::expandHome(rom)))
             continue;
         game.insert("detected", rom.isEmpty() ? QString() : Systems::detect(rom));
-        game.insert("detector", kDetector);
         changed = true;
     }
     if (changed)
         persist();
 }
 
-// Only categories that contain games get a tab.
+// Category and console tabs
 void MainWindow::buildTabs()
 {
     QStringList categories, systems;
@@ -383,6 +380,7 @@ void MainWindow::buildTabs()
     });
 }
 
+// Category switching
 void MainWindow::stepCategory(int step)
 {
     const int n = int(m_categories.size());
@@ -393,6 +391,7 @@ void MainWindow::stepCategory(int step)
     refresh(-1);
 }
 
+// Console switching
 void MainWindow::stepSystem(int step)
 {
     const int n = int(m_systems.size());
@@ -402,17 +401,17 @@ void MainWindow::stepSystem(int step)
     refresh(-1);
 }
 
+// Sorting
 void MainWindow::sortVisible()
 {
     const QString mode = m_store.settings.value("sort").toString("name");
     QCollator collator;
-    collator.setNumericMode(true); // "Game 2" before "Game 10"
+    collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
 
     auto typeRank = [](const QJsonObject &g) {
         return QStringList{"umu", "steam", "linux", "emu"}.indexOf(categoryOf(g));
     };
-    // Consoles in the same order as the tabs; games without one go last.
     auto consoleRank = [](const QJsonObject &g) {
         const QString id = Systems::of(g);
         const auto &all = Systems::all();
@@ -431,7 +430,7 @@ void MainWindow::sortVisible()
         if (mode == "nameDesc")
             return byName > 0;
         if (mode == "added")
-            return a > b; // the library is kept in the order games were added
+            return a > b;
         if (mode == "most" || mode == "most3") {
             const bool all = mode == "most";
             const qint64 px = all ? PlayTime::total(x) : PlayTime::recent(x, now);
@@ -456,6 +455,7 @@ void MainWindow::sortVisible()
     });
 }
 
+// Playtime start
 void MainWindow::startTracking(const QString &gameId, const QString &steamApp)
 {
     stopTracking();
@@ -470,6 +470,7 @@ void MainWindow::startTracking(const QString &gameId, const QString &steamApp)
     m_playTimer.start();
 }
 
+// Playtime polling
 void MainWindow::trackingTick()
 {
     if (!m_playSteamApp.isEmpty()) {
@@ -479,7 +480,7 @@ void MainWindow::trackingTick()
                 m_playStart = QDateTime::currentSecsSinceEpoch();
                 m_playClock.start();
             } else if (m_waitClock.elapsed() > 10 * 60 * 1000) {
-                stopTracking(); // it never started (updates, cancelled, ...)
+                stopTracking();
             }
             return;
         }
@@ -488,11 +489,11 @@ void MainWindow::trackingTick()
             return;
         }
     }
-    // Save every minute so a crash or power cut loses little.
     if (m_playClock.elapsed() - m_lastSaved >= 60000)
         saveSession();
 }
 
+// Playtime saving
 void MainWindow::saveSession()
 {
     if (m_playId.isEmpty() || !m_playClock.isValid())
@@ -507,6 +508,7 @@ void MainWindow::saveSession()
     persist();
 }
 
+// Playtime stop
 void MainWindow::stopTracking()
 {
     if (m_playId.isEmpty())
@@ -515,9 +517,10 @@ void MainWindow::stopTracking()
     saveSession();
     m_playId.clear();
     m_playSteamApp.clear();
-    refresh(selectedIndex()); // show the new playtime
+    refresh(selectedIndex());
 }
 
+// Sort menu
 void MainWindow::openSortMenu()
 {
     if (m_stack->currentWidget() != m_home)
@@ -536,16 +539,18 @@ void MainWindow::openSortMenu()
     if (QAction *chosen = menu.exec(below)) {
         m_store.settings.insert("sort", chosen->data().toString());
         persist();
-        refresh(selectedIndex()); // stay on the same game
+        refresh(selectedIndex());
     }
     m_carousel->setFocus();
 }
 
+// Highlighted entry
 int MainWindow::selectedIndex() const
 {
     return m_visible.value(m_carousel->current(), 0);
 }
 
+// Search opening
 void MainWindow::openSearch()
 {
     m_search->show();
@@ -554,15 +559,17 @@ void MainWindow::openSearch()
     m_search->selectAll();
 }
 
+// Search closing
 void MainWindow::closeSearch()
 {
     if (!m_search->isVisible())
         return;
-    m_search->clear(); // shows every game again
+    m_search->clear();
     m_carousel->setFocus();
     slideSearch(0);
 }
 
+// Search animation
 void MainWindow::slideSearch(int width)
 {
     const int from = m_search->maximumWidth() > 320 ? 0 : m_search->maximumWidth();
@@ -573,6 +580,7 @@ void MainWindow::slideSearch(int width)
     m_searchSlide->start();
 }
 
+// Search box keys and focus
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_search) {
@@ -581,7 +589,6 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
             m_carousel->setFocus();
             return true;
         }
-        // Fold away when left empty.
         if (event->type() == QEvent::FocusOut && m_search->text().isEmpty()
             && static_cast<QFocusEvent *>(event)->reason() != Qt::PopupFocusReason)
             slideSearch(0);
@@ -589,12 +596,14 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     return QMainWindow::eventFilter(watched, event);
 }
 
+// Save with error report
 void MainWindow::persist()
 {
     if (!m_store.save())
         QMessageBox::warning(this, "Save failed", "Could not write " + Store::configFile());
 }
 
+// Add games menu
 void MainWindow::addGames()
 {
     if (m_stack->currentWidget() != m_home)
@@ -644,9 +653,9 @@ void MainWindow::addGames()
     m_carousel->setFocus();
 }
 
+// Library insertion
 void MainWindow::addEntries(const QList<QJsonObject> &entries, bool tidyNames)
 {
-    // What makes two entries the same game.
     auto identity = [](const QJsonObject &g) {
         return QStringList{Launcher::type(g), g.value("exe").toString(),
                            g.value("args").toString(), g.value("appId").toString()}
@@ -673,7 +682,7 @@ void MainWindow::addEntries(const QList<QJsonObject> &entries, bool tidyNames)
     }
     if (firstNew >= 0) {
         persist();
-        m_search->clear(); // new games must not be hidden by a filter
+        m_search->clear();
         m_category.clear();
         m_system.clear();
         detectSystems();
@@ -681,6 +690,7 @@ void MainWindow::addEntries(const QList<QJsonObject> &entries, bool tidyNames)
     }
 }
 
+// Entry lookup
 int MainWindow::indexOf(const QString &gameId) const
 {
     for (int i = 0; i < m_store.games.size(); ++i)
@@ -689,7 +699,7 @@ int MainWindow::indexOf(const QString &gameId) const
     return -1;
 }
 
-// Manual download: the user confirms which game is meant.
+// Manual artwork download
 void MainWindow::fetchArt(int index)
 {
     if (!m_art.hasKey()) {
@@ -731,10 +741,10 @@ void MainWindow::fetchArt(int index)
     });
 }
 
+// Downloaded artwork assignment
 void MainWindow::applyArt(const ArtFetcher::Job &job, const QString &kind, const QString &file)
 {
     const int i = indexOf(job.gameId);
-    // Game removed meanwhile, or the user already set their own image.
     if (i < 0 || (!job.overwrite && !m_store.games.at(i).value(kind).toString().isEmpty())) {
         QFile::remove(file);
         return;
@@ -744,6 +754,7 @@ void MainWindow::applyArt(const ArtFetcher::Job &job, const QString &kind, const
     refresh(selectedIndex());
 }
 
+// Page slide-in
 void MainWindow::showPage(PanePage *page)
 {
     page->onCancel = [this] { closePage(); };
@@ -759,6 +770,7 @@ void MainWindow::showPage(PanePage *page)
     slide->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
+// Page closing
 void MainWindow::closePage()
 {
     QWidget *page = m_stack->currentWidget();
@@ -770,6 +782,7 @@ void MainWindow::closePage()
     m_carousel->setFocus();
 }
 
+// Settings page
 void MainWindow::openSettings()
 {
     if (m_stack->currentWidget() != m_home)
@@ -787,19 +800,18 @@ void MainWindow::openSettings()
     showPage(page);
 }
 
+// Game configuration page
 void MainWindow::configure(int index)
 {
     const QString id = m_store.games.at(index).value("id").toString();
     PanePage *page = makeGamePage(m_store.settings, m_store.games.at(index));
     const QJsonObject before = m_store.games.at(index);
     page->onSave = [this, index, id, before](QJsonObject game) {
-        // Keep art that finished downloading while this page was open.
-        for (const char *kind : {"portrait", "landscape", "logo", "hero"})
+        for (const char *kind : {"portrait", "landscape", "logo", "hero"}) {
             if (game.value(kind).toString() == before.value(kind).toString())
                 game.insert(kind, m_store.games.at(index).value(kind).toString());
-        for (const char *kind : {"portrait", "landscape", "logo", "hero"})
             game.insert(kind, Store::importArt(id, kind, game.value(kind).toString()));
-        // A different file needs a fresh look.
+        }
         if (game.value("exe") != before.value("exe") || game.value("args") != before.value("args"))
             game.remove("detected");
         for (const char *key : {"playSeconds", "sessions", "lastPlayed"})
@@ -814,6 +826,7 @@ void MainWindow::configure(int index)
     showPage(page);
 }
 
+// Entry removal
 void MainWindow::remove(int index)
 {
     const QJsonObject game = m_store.games.at(index);
@@ -827,12 +840,13 @@ void MainWindow::remove(int index)
         return;
     const QString id = game.value("id").toString();
     if (!id.isEmpty())
-        QDir(Store::artDir(id)).removeRecursively(); // only our imported copies
+        QDir(Store::artDir(id)).removeRecursively();
     m_store.games.removeAt(index);
     persist();
-    refresh(int(m_store.games.size())); // matches nothing: keep the position
+    refresh(int(m_store.games.size()));
 }
 
+// Game context menu
 void MainWindow::showMenu(int index, QPoint pos)
 {
     QMenu menu(this);
@@ -856,6 +870,7 @@ void MainWindow::showMenu(int index, QPoint pos)
         remove(index);
 }
 
+// Game launch
 void MainWindow::play(int index)
 {
     if (running()) {
@@ -866,8 +881,7 @@ void MainWindow::play(int index)
     const QString name = game.value("name").toString();
     const QString kind = Launcher::type(game);
     const QString exe = game.value("exe").toString();
-    // Bare command names are looked up in PATH when started.
-    const QString file = exe.startsWith("~/") ? QDir::homePath() + exe.mid(1) : exe;
+    const QString file = Launcher::expandHome(exe);
     if (kind != "steam" && file.contains('/') && !QFileInfo::exists(file)) {
         QMessageBox::warning(this, name, "File not found. Fix it in Configure.");
         return;
@@ -886,7 +900,6 @@ void MainWindow::play(int index)
                              "Add one in Settings, Emulators, or in Configure.");
         return;
     }
-    // Called once a launch has been handed off.
     auto markPlayed = [this, index] {
         m_store.games[index].insert("lastPlayed",
                                     double(QDateTime::currentSecsSinceEpoch()));
@@ -894,7 +907,6 @@ void MainWindow::play(int index)
         refresh(index);
     };
     if (kind == "steam") {
-        // Detached: quitting this launcher must never close Steam.
         QProcess steam;
         steam.setProgram(spec.program);
         steam.setArguments(spec.args);
@@ -923,7 +935,6 @@ void MainWindow::play(int index)
     m_process->setWorkingDirectory(spec.workDir);
     m_process->setProcessChannelMode(QProcess::MergedChannels);
     m_process->setStandardOutputFile(log);
-    // Own process group, so Stop reaches gamescope, umu and the game together.
     m_process->setChildProcessModifier([] { ::setsid(); });
     m_runningId = game.value("id").toString();
 
@@ -947,11 +958,12 @@ void MainWindow::play(int index)
     });
 
     m_status->setText("Running " + name + " (first launch may download files)");
-    startTracking(m_runningId); // before start(), which may fail at once
+    startTracking(m_runningId);
     m_process->start(spec.program, spec.args);
     markPlayed();
 }
 
+// Game stop
 void MainWindow::stopGame()
 {
     if (!running())
@@ -961,6 +973,7 @@ void MainWindow::stopGame()
         ::kill(-pid, SIGTERM);
 }
 
+// Quit confirmation
 void MainWindow::closeEvent(QCloseEvent *e)
 {
     if (running()) {

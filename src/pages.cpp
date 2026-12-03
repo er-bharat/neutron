@@ -18,6 +18,7 @@
 #include <QTextCursor>
 #include <QVBoxLayout>
 
+// Two-pane layout
 PanePage::PanePage(const QString &title, const QJsonObject &values, QWidget *parent)
     : QWidget(parent), m_values(values)
 {
@@ -55,7 +56,6 @@ PanePage::PanePage(const QString &title, const QJsonObject &values, QWidget *par
     help->setObjectName("note");
     root->addWidget(help);
 
-    // Make the focused control and the active pane obvious.
     setStyleSheet(
         "QListWidget { border: 2px solid transparent; }"
         "QListWidget:focus { border-color: #66c0ff; }"
@@ -76,7 +76,6 @@ PanePage::PanePage(const QString &title, const QJsonObject &values, QWidget *par
     connect(cancel, &QPushButton::clicked, this, doCancel);
     auto *esc = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     esc->setContext(Qt::WidgetWithChildrenShortcut);
-    // Esc steps back to the category list first, then leaves the page.
     connect(esc, &QShortcut::activated, this, [this, doCancel] {
         if (m_list->hasFocus())
             doCancel();
@@ -90,6 +89,7 @@ PanePage::PanePage(const QString &title, const QJsonObject &values, QWidget *par
     setFocusProxy(m_list);
 }
 
+// Category pane
 void PanePage::pane(const QString &name)
 {
     auto *content = new QWidget;
@@ -109,6 +109,7 @@ void PanePage::pane(const QString &name)
         m_list->setCurrentRow(0);
 }
 
+// Help text
 void PanePage::note(const QString &text)
 {
     auto *label = new QLabel(text);
@@ -117,6 +118,7 @@ void PanePage::note(const QString &text)
     m_form->addRow(label);
 }
 
+// Text field
 void PanePage::text(const QString &key, const QString &label, const QString &hint)
 {
     auto *edit = new QLineEdit(m_values.value(key).toString());
@@ -126,6 +128,7 @@ void PanePage::text(const QString &key, const QString &label, const QString &hin
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->text().trimmed()); });
 }
 
+// Path field
 void PanePage::path(const QString &key, const QString &label, bool directory,
                     const QString &filter)
 {
@@ -147,6 +150,7 @@ void PanePage::path(const QString &key, const QString &label, bool directory,
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->text().trimmed()); });
 }
 
+// Hidden text field
 void PanePage::secret(const QString &key, const QString &label)
 {
     auto *edit = new QLineEdit(m_values.value(key).toString());
@@ -156,6 +160,7 @@ void PanePage::secret(const QString &key, const QString &label)
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->text().trimmed()); });
 }
 
+// Checkbox
 void PanePage::check(const QString &key, const QString &label)
 {
     auto *box = new QCheckBox(label);
@@ -165,6 +170,7 @@ void PanePage::check(const QString &key, const QString &label)
     m_readers.push_back([key, box](QJsonObject &o) { o.insert(key, box->isChecked()); });
 }
 
+// Drop-down
 void PanePage::choice(const QString &key, const QString &label,
                       const QList<QPair<QString, QString>> &items)
 {
@@ -178,11 +184,13 @@ void PanePage::choice(const QString &key, const QString &label,
         [key, combo](QJsonObject &o) { o.insert(key, combo->currentData().toString()); });
 }
 
+// Default, on or off field
 void PanePage::toggle(const QString &key, const QString &label)
 {
     choice(key, label, {{"Use default", ""}, {"On", "on"}, {"Off", "off"}});
 }
 
+// Multi-line field
 void PanePage::multiline(const QString &key, const QString &label, const QString &hint)
 {
     auto *edit = new QPlainTextEdit(m_values.value(key).toString());
@@ -194,6 +202,7 @@ void PanePage::multiline(const QString &key, const QString &label, const QString
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->toPlainText()); });
 }
 
+// Read-only preview
 void PanePage::preview(const QString &label, std::function<QString(const QJsonObject &)> make)
 {
     auto *view = new QPlainTextEdit;
@@ -205,6 +214,7 @@ void PanePage::preview(const QString &label, std::function<QString(const QJsonOb
     m_refreshers.push_back([this, view, make] { view->setPlainText(make(values())); });
 }
 
+// Keyboard row registration
 void PanePage::addRow(const Row &row)
 {
     for (QWidget *w : row)
@@ -212,11 +222,13 @@ void PanePage::addRow(const Row &row)
     m_rows.back().append(row);
 }
 
+// Category focus
 void PanePage::focusList()
 {
     m_list->setFocus(Qt::OtherFocusReason);
 }
 
+// Field focus
 void PanePage::focusRow(int row)
 {
     const int pane = m_stack->currentIndex();
@@ -227,11 +239,12 @@ void PanePage::focusRow(int row)
     QWidget *w = rows.at(m_lastRow).first();
     w->setFocus(Qt::OtherFocusReason);
     if (m_lastRow == 0)
-        m_scrolls.at(pane)->verticalScrollBar()->setValue(0); // show notes above it
+        m_scrolls.at(pane)->verticalScrollBar()->setValue(0);
     else
         m_scrolls.at(pane)->ensureWidgetVisible(w, 0, 60);
 }
 
+// Category step
 void PanePage::switchPane(int step)
 {
     focusList();
@@ -239,6 +252,7 @@ void PanePage::switchPane(int step)
     m_lastRow = 0;
 }
 
+// Field position
 bool PanePage::locate(QWidget *w, int *row, int *column) const
 {
     const QList<Row> &rows = m_rows.at(m_stack->currentIndex());
@@ -253,13 +267,13 @@ bool PanePage::locate(QWidget *w, int *row, int *column) const
     return false;
 }
 
+// Keyboard navigation
 bool PanePage::eventFilter(QObject *watched, QEvent *event)
 {
     if (event->type() != QEvent::KeyPress)
         return QWidget::eventFilter(watched, event);
 
     auto *key = static_cast<QKeyEvent *>(event);
-    // Leave Shift/Ctrl combinations to the widgets (selection, copy, paste).
     if (key->modifiers() != Qt::NoModifier && key->modifiers() != Qt::KeypadModifier)
         return false;
 
@@ -277,7 +291,7 @@ bool PanePage::eventFilter(QObject *watched, QEvent *event)
             focusRow(0);
             return true;
         }
-        return false; // Up/Down pick the category
+        return false;
     }
 
     if (w == m_cancel || w == m_save) {
@@ -306,7 +320,6 @@ bool PanePage::eventFilter(QObject *watched, QEvent *event)
     auto left = [&] { column > 0 ? current.at(column - 1)->setFocus() : focusList(); };
     auto right = [&] { if (column + 1 < current.size()) current.at(column + 1)->setFocus(); };
 
-    // Text boxes keep the arrows until the cursor reaches an edge.
     if (auto *area = qobject_cast<QPlainTextEdit *>(w)) {
         QTextCursor cursor = area->textCursor();
         if (k == Qt::Key_Up && !cursor.movePosition(QTextCursor::Up))
@@ -347,10 +360,11 @@ bool PanePage::eventFilter(QObject *watched, QEvent *event)
     case Qt::Key_Down: down(); return true;
     case Qt::Key_Left: left(); return true;
     case Qt::Key_Right: right(); return true;
-    default: return false; // typing, Space, Tab
+    default: return false;
     }
 }
 
+// Form values
 QJsonObject PanePage::values() const
 {
     QJsonObject out = m_values;
@@ -365,6 +379,7 @@ const char *kImages = "Images (*.png *.jpg *.jpeg *.webp)";
 const char *kEnvHint = "One per line, for example:\nDXVK_HUD=fps\nexport WINEDLLOVERRIDES=\"dinput8=n,b\"";
 }
 
+// Settings fields
 PanePage *makeSettingsPage(const QJsonObject &settings)
 {
     auto *p = new PanePage("Settings", settings);
@@ -436,6 +451,7 @@ PanePage *makeSettingsPage(const QJsonObject &settings)
     return p;
 }
 
+// Game configuration fields
 PanePage *makeGamePage(const QJsonObject &settings, const QJsonObject &game)
 {
     auto *p = new PanePage("Configure " + game.value("name").toString(), game);

@@ -17,6 +17,7 @@ class QPushButton;
 class QVariantAnimation;
 class QStackedWidget;
 
+// Main window
 class MainWindow : public QMainWindow {
 public:
     MainWindow();
@@ -41,13 +42,12 @@ private:
     void showPage(PanePage *page);
     void closePage();
     void refresh(int select);
-    int selectedIndex() const; // library index of the highlighted card
+    int selectedIndex() const;
     void openSearch();
     void closeSearch();
     void slideSearch(int width);
     void detectSystems();
     void openSortMenu();
-    // A non-empty Steam App ID means: time the game Steam starts.
     void startTracking(const QString &gameId, const QString &steamApp = {});
     void trackingTick();
     void saveSession();
@@ -68,21 +68,21 @@ private:
     QLabel *m_status;
     QProcess *m_process = nullptr;
     QString m_runningId;
-    QString m_playId;        // game being timed, empty if none
+    QString m_playId;
     QString m_playSteamApp;
-    qint64 m_playStart = 0;  // wall clock, identifies the session
-    QElapsedTimer m_playClock; // invalid until the game is seen running
+    qint64 m_playStart = 0;
+    QElapsedTimer m_playClock;
     QElapsedTimer m_waitClock;
     qint64 m_lastSaved = 0;
     QTimer m_playTimer;
-    QString m_category;      // "" (all), umu, steam, linux or emu
-    QString m_system;        // console within emu, "" for all
-    QStringList m_categories; // tabs currently shown
+    QString m_category;
+    QString m_system;
+    QStringList m_categories;
     QStringList m_systems;
     QHBoxLayout *m_categoryBar;
     QHBoxLayout *m_systemBar;
     QPushButton *m_sortButton;
-    QList<int> m_visible; // library indexes shown, in carousel order
+    QList<int> m_visible;
     QLineEdit *m_search;
     QVariantAnimation *m_searchSlide;
 };

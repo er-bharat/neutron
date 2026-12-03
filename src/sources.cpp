@@ -19,20 +19,21 @@
 
 namespace {
 
+// Text file read
 QString readText(const QString &path)
 {
     QFile f(path);
     return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
 }
 
-// First "key" "value" pair in Steam's VDF/ACF text.
+// Steam manifest value
 QString vdfValue(const QString &text, const QString &key)
 {
     const QRegularExpression re("\"" + key + "\"\\s+\"([^\"]*)\"");
     return re.match(text).captured(1);
 }
 
-// Joins arguments so that QProcess::splitCommand gives them back unchanged.
+// Argument quoting
 QString joinArgs(const QStringList &args)
 {
     QStringList out;
@@ -43,6 +44,7 @@ QString joinArgs(const QStringList &args)
     return out.join(' ');
 }
 
+// Name ordering
 void sortByName(QList<QJsonObject> &list)
 {
     std::sort(list.begin(), list.end(), [](const QJsonObject &a, const QJsonObject &b) {
@@ -50,17 +52,19 @@ void sortByName(QList<QJsonObject> &list)
     });
 }
 
+// Entry creation
 QJsonObject entry(const QString &type, const QString &name, const QString &exe)
 {
     QJsonObject game = Store::newGame(exe);
     game.insert("type", type);
     game.insert("name", name);
-    game.insert("exe", exe); // keep bare command names as typed
+    game.insert("exe", exe);
     return game;
 }
 
-} // namespace
+}
 
+// Installed Steam games
 QList<QJsonObject> Sources::installedSteamGames()
 {
     const QString home = QDir::homePath();
@@ -103,6 +107,7 @@ QList<QJsonObject> Sources::installedSteamGames()
     return games;
 }
 
+// Installed Linux games
 QList<QJsonObject> Sources::installedLinuxGames()
 {
     QStringList dirs =
@@ -113,7 +118,7 @@ QList<QJsonObject> Sources::installedLinuxGames()
     dirs.removeDuplicates();
 
     QList<QJsonObject> games;
-    QSet<QString> seen; // earlier folders override later ones
+    QSet<QString> seen;
     for (const QString &path : std::as_const(dirs)) {
         const QDir dir(path);
         const QStringList files = dir.entryList({"*.desktop"}, QDir::Files);
@@ -141,7 +146,6 @@ QList<QJsonObject> Sources::installedLinuxGames()
                 continue;
 
             QStringList parts = QProcess::splitCommand(exec);
-            // Drop field codes such as %U and flatpak's @@ markers.
             parts.erase(std::remove_if(parts.begin(), parts.end(), [](const QString &p) {
                 return (p.size() == 2 && p.startsWith('%')) || p.startsWith("@@");
             }), parts.end());
@@ -157,23 +161,25 @@ QList<QJsonObject> Sources::installedLinuxGames()
     return games;
 }
 
+// Linux program entry
 QJsonObject Sources::nativeProgram(const QString &path)
 {
     return entry("native", QFileInfo(path).completeBaseName(), path);
 }
 
+// ROM entry
 QJsonObject Sources::rom(const QString &path)
 {
     return entry("rom", QFileInfo(path).completeBaseName(), path);
 }
 
+// Custom command entry
 QJsonObject Sources::command(const QString &commandLine)
 {
     QStringList parts = QProcess::splitCommand(commandLine);
     if (parts.isEmpty())
         return {};
     const QString program = parts.takeFirst();
-    // "fceux ~/Games/smb.nes" is better named after the file than the emulator.
     QString name = QFileInfo(program).completeBaseName();
     if (!parts.isEmpty() && parts.last().contains('/'))
         name = QFileInfo(parts.last()).completeBaseName();
@@ -182,6 +188,7 @@ QJsonObject Sources::command(const QString &commandLine)
     return game;
 }
 
+// Game checklist
 QList<QJsonObject> Sources::pick(QWidget *parent, const QString &title,
                                  const QList<QJsonObject> &found)
 {

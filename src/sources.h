@@ -5,14 +5,13 @@
 
 class QWidget;
 
-// Finding and creating entries that do not go through umu.
+// Non-umu game sources
 namespace Sources {
 QList<QJsonObject> installedSteamGames();
-QList<QJsonObject> installedLinuxGames(); // from .desktop files in the Game category
+QList<QJsonObject> installedLinuxGames();
 QJsonObject nativeProgram(const QString &path);
 QJsonObject rom(const QString &path);
-QJsonObject command(const QString &commandLine); // empty object if the line is empty
+QJsonObject command(const QString &commandLine);
 
-// Checklist dialog; returns the ticked entries.
 QList<QJsonObject> pick(QWidget *parent, const QString &title, const QList<QJsonObject> &found);
 }

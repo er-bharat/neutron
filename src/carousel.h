@@ -9,8 +9,7 @@
 #include <QWidget>
 #include <functional>
 
-// Full-window background that cross-fades between hero images.
-// Images are decoded and scaled on a worker thread.
+// Full-window cross-fading background
 class Backdrop : public QWidget {
 public:
     explicit Backdrop(QWidget *parent = nullptr);
@@ -26,13 +25,13 @@ private:
 
     QPixmap m_from, m_to;
     QString m_path;
-    quint64 m_token = 0; // discards results that are no longer wanted
+    quint64 m_token = 0;
     qreal m_mix = 1.0;
     QTimer m_delay;
     QVariantAnimation m_fade;
 };
 
-// Big Picture row: the selected card morphs from portrait to landscape.
+// Big Picture game row
 class Carousel : public QWidget {
 public:
     explicit Carousel(QWidget *parent = nullptr);
@@ -47,9 +46,9 @@ public:
     std::function<void()> onSettings;
     std::function<void()> onSearch;
     std::function<void()> onSort;
-    std::function<void(int)> onCategory; // -1 previous, +1 next
+    std::function<void(int)> onCategory;
     std::function<void(int)> onSystem;
-    QString emptyText; // shown when there are no cards
+    QString emptyText;
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -63,7 +62,6 @@ private:
     QRectF cardRect(int index) const;
     int hit(const QPointF &p) const;
     void openMenu(int index, QPoint globalPos);
-    // Returns the cached image, or a null pixmap while it loads in the background.
     QPixmap art(const QString &path, const QSizeF &size, bool crop);
     QSizeF portraitSize() const;
     QSizeF landscapeSize() const;
@@ -74,13 +72,13 @@ private:
 
     QList<QJsonObject> m_games;
     int m_current = 0;
-    qreal m_pos = 0.0; // animated, fractional selection
+    qreal m_pos = 0.0;
     qreal m_velocity = 0.0;
     qreal m_intro = 1.0;
     qreal m_wheel = 0.0;
     QTimer m_frame;
     QElapsedTimer m_clock;
     QVariantAnimation m_logoFade;
-    QCache<QString, QPixmap> m_cache; // cost in KiB
+    QCache<QString, QPixmap> m_cache;
     QSet<QString> m_pending;
 };
