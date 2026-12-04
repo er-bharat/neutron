@@ -50,6 +50,8 @@ private:
     void slideSearch(int width);
     void detectSystems();
     void openSortMenu();
+    void openPowerMenu(QWidget *anchor);
+    void runPowerAction(const QString &action);
     void startTracking(const QString &gameId, const QString &steamApp = {});
     void trackingTick();
     void saveSession();

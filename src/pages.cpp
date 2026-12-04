@@ -448,6 +448,13 @@ PanePage *makeSettingsPage(const QJsonObject &settings)
 
     p->pane("Interface");
     p->check("fullscreen", "Start fullscreen");
+
+    p->pane("Power");
+    p->text("quitCmd", "Quit command", "empty closes the launcher");
+    p->text("poweroffCmd", "Power off command", "systemctl poweroff");
+    p->text("rebootCmd", "Reboot command", "systemctl reboot");
+    p->note("Run with sh -c from the power button menu. Examples: pkill gamescope, "
+            "pkill labwc, loginctl terminate-session self. An empty field uses its default.");
     return p;
 }
 

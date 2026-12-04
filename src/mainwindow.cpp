@@ -18,6 +18,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QProcess>
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QShortcut>
@@ -186,10 +187,11 @@ MainWindow::MainWindow()
     bar->setContentsMargins(40, 24, 40, 0);
     m_status = new QLabel;
     auto *clock = new QLabel(QTime::currentTime().toString("HH:mm"));
+    clock->setStyleSheet("font-weight: bold;");
     auto *search = iconButton(Glyph::Search, "Search (/ or Ctrl+F)");
     auto *add = iconButton(Glyph::Add, "Add games (A)");
     auto *settings = iconButton(Glyph::Settings, "Settings (S)");
-    auto *quit = iconButton(Glyph::Power, "Quit (Ctrl+Q)");
+    auto *quit = iconButton(Glyph::Power, "Power (Ctrl+Q)");
     bar->addWidget(m_status, 1);
     bar->setSpacing(14);
     m_search = new QLineEdit;
@@ -256,7 +258,7 @@ MainWindow::MainWindow()
 
     connect(add, &QPushButton::clicked, this, [this] { addGames(); });
     connect(settings, &QPushButton::clicked, this, [this] { openSettings(); });
-    connect(quit, &QPushButton::clicked, this, [this] { close(); });
+    connect(quit, &QPushButton::clicked, this, [this, quit] { openPowerMenu(quit); });
     m_carousel->onAdd = [this] { addGames(); };
     m_carousel->onSettings = [this] { openSettings(); };
     m_carousel->onActivated = [this](int i) { play(m_visible.at(i)); };
@@ -270,7 +272,7 @@ MainWindow::MainWindow()
     connect(f11, &QShortcut::activated, this,
             [this] { isFullScreen() ? showNormal() : showFullScreen(); });
     auto *ctrlQ = new QShortcut(QKeySequence("Ctrl+Q"), this);
-    connect(ctrlQ, &QShortcut::activated, this, [this] { close(); });
+    connect(ctrlQ, &QShortcut::activated, this, [this, quit] { openPowerMenu(quit); });
 
     m_overlay = new LaunchOverlay(m_backdrop);
     m_overlay->onClosed = [this] { m_carousel->setFocus(); };
@@ -548,6 +550,54 @@ void MainWindow::openSortMenu()
         refresh(selectedIndex());
     }
     m_carousel->setFocus();
+}
+
+// Power menu: quit / power off / reboot, commands editable in Settings, Power
+void MainWindow::openPowerMenu(QWidget *anchor)
+{
+    if (m_stack->currentWidget() != m_home)
+        return;
+    QMenu menu(this);
+    QAction *quit = menu.addAction("Quit");
+    menu.addSeparator();
+    QAction *off = menu.addAction("Power off");
+    QAction *reboot = menu.addAction("Reboot");
+    menu.setActiveAction(quit);
+    const QPoint below = anchor->mapToGlobal(
+        QPoint(anchor->width() - menu.sizeHint().width(), anchor->height() + 6));
+    QAction *chosen = menu.exec(below);
+    if (chosen == quit)
+        runPowerAction("quit");
+    else if (chosen == off)
+        runPowerAction("poweroff");
+    else if (chosen == reboot)
+        runPowerAction("reboot");
+    else
+        m_carousel->setFocus();
+}
+
+// Run the configured command for a power action
+void MainWindow::runPowerAction(const QString &action)
+{
+    const QString custom
+        = m_store.settings.value(action + "Cmd").toString().trimmed();
+    if (action == "quit") {
+        if (custom.isEmpty()) {
+            close();
+            return;
+        }
+    } else {
+        const QString label = action == "poweroff" ? "Power off" : "Reboot";
+        if (QMessageBox::question(this, label, label + " now?") != QMessageBox::Yes) {
+            m_carousel->setFocus();
+            return;
+        }
+    }
+    const QString command = !custom.isEmpty()
+        ? custom
+        : (action == "poweroff" ? "systemctl poweroff" : "systemctl reboot");
+    if (!QProcess::startDetached("/bin/sh", {"-c", command}))
+        QMessageBox::warning(this, "Power", "Could not run: " + command);
 }
 
 // Highlighted entry

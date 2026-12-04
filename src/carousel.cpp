@@ -31,6 +31,18 @@ void drawCover(QPainter &p, const QRectF &area, const QPixmap &pm)
     p.drawPixmap(area, pm, from);
 }
 
+// Card artwork at a constant scale: only the visible window changes while a card
+// resizes, so nothing is re-scaled (and nothing shimmers) during the slide.
+void drawStable(QPainter &p, const QRectF &area, const QPixmap &pm, qreal dpr)
+{
+    if (pm.isNull() || area.isEmpty())
+        return;
+    const qreal scale = area.height() * dpr / pm.height();
+    const qreal w = pm.width() * scale / dpr;
+    const qreal x = std::round((area.center().x() - w / 2.0) * dpr) / dpr;
+    p.drawPixmap(QRectF(x, area.top(), w, area.height()), pm, QRectF(pm.rect()));
+}
+
 // Background image work
 void runAsync(QObject *context, std::function<QImage()> work,
               std::function<void(const QImage &)> done)
@@ -359,8 +371,13 @@ QRectF Carousel::cardRect(int index) const
         return x;
     };
     const qreal focus = qMax(0.0, 1.0 - std::abs(index - m_pos));
-    return QRectF(width() * 0.06 + leftOf(index) - m_pos * step, height() * 0.48,
-                  portrait.width() + extra * focus, portrait.height());
+    const qreal dpr = devicePixelRatioF();
+    auto snap = [dpr](qreal v) { return std::round(v * dpr) / dpr; };
+    const qreal left = width() * 0.06 + leftOf(index) - m_pos * step;
+    const qreal right = left + portrait.width() + extra * focus;
+    const qreal top = snap(height() * 0.48);
+    return QRectF(QPointF(snap(left), top),
+                  QPointF(snap(right), top + snap(portrait.height())));
 }
 
 // Cached artwork lookup
@@ -471,10 +488,14 @@ void Carousel::paintEvent(QPaintEvent *)
             art(widePath.isEmpty() ? tallPath : widePath, landscapeSize(), true);
         const QPixmap &first = tall.isNull() ? wide : tall;
         const QPixmap &second = wide.isNull() ? tall : wide;
-        drawCover(p, r, first);
-        p.setOpacity(focus);
-        drawCover(p, r, second);
-        p.setOpacity(1.0);
+        const qreal dpr = devicePixelRatioF();
+        if (focus < 1.0)
+            drawStable(p, r, first, dpr);
+        if (focus > 0.0) {
+            p.setOpacity(focus);
+            drawStable(p, r, second, dpr);
+            p.setOpacity(1.0);
+        }
 
         if (tallPath.isEmpty() && widePath.isEmpty()) {
             p.setPen(Qt::white);
