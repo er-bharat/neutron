@@ -1,6 +1,7 @@
 #pragma once
 #include "artwork.h"
 #include "core.h"
+#include "gamepad.h"
 
 #include <QElapsedTimer>
 #include <QMainWindow>
@@ -60,6 +61,11 @@ private:
     void buildTabs();
     void stepCategory(int step);
     void stepSystem(int step);
+    void padPressed(PadButton button);
+    void padHome(PadButton button);
+    void padPage(PadButton button);
+    void padDialog(QWidget *dialog, PadButton button);
+    void setToolFocus(bool on);
     void persist();
     bool running() const;
 
@@ -87,6 +93,10 @@ private:
     QHBoxLayout *m_categoryBar;
     QHBoxLayout *m_systemBar;
     QPushButton *m_sortButton;
+    QList<QPushButton *> m_toolButtons;
+    int m_toolIndex = 0;
+    bool m_toolFocus = false;
+    Gamepad *m_pad = nullptr;
     QList<int> m_visible;
     QLineEdit *m_search;
     QVariantAnimation *m_searchSlide;

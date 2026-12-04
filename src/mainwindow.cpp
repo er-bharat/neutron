@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
+#include <QAbstractButton>
 #include <QPainter>
 #include <QProcess>
 #include <QPropertyAnimation>
@@ -24,6 +25,7 @@
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QStyle>
 #include <functional>
 #include <QVariantAnimation>
 #include <QKeyEvent>
@@ -97,7 +99,8 @@ QPushButton *iconButton(Glyph glyph, const QString &tip)
         "QPushButton { background: rgba(14,20,27,170); border: 2px solid rgba(255,255,255,35);"
         " border-radius: 26px; padding: 0; }"
         "QPushButton:hover { background: #1a9fff; border-color: #66c0ff; }"
-        "QPushButton:pressed { background: #1478c4; }");
+        "QPushButton:pressed { background: #1478c4; }"
+        "QPushButton[pad=\"true\"] { background: #1a9fff; border-color: #ffffff; }");
     return button;
 }
 
@@ -259,6 +262,13 @@ MainWindow::MainWindow()
     connect(add, &QPushButton::clicked, this, [this] { addGames(); });
     connect(settings, &QPushButton::clicked, this, [this] { openSettings(); });
     connect(quit, &QPushButton::clicked, this, [this, quit] { openPowerMenu(quit); });
+    m_toolButtons = {search, m_sortButton, add, settings, quit};
+
+    // Controller: events are queued so menus opened from a press get their own event loop
+    m_pad = new Gamepad(this);
+    m_pad->onPressed = [this](PadButton button) {
+        QTimer::singleShot(0, this, [this, button] { padPressed(button); });
+    };
     m_carousel->onAdd = [this] { addGames(); };
     m_carousel->onSettings = [this] { openSettings(); };
     m_carousel->onActivated = [this](int i) { play(m_visible.at(i)); };
@@ -598,6 +608,153 @@ void MainWindow::runPowerAction(const QString &action)
         : (action == "poweroff" ? "systemctl poweroff" : "systemctl reboot");
     if (!QProcess::startDetached("/bin/sh", {"-c", command}))
         QMessageBox::warning(this, "Power", "Could not run: " + command);
+}
+
+// Controller input
+namespace {
+int padKey(PadButton b)
+{
+    switch (b) {
+    case PadButton::Up: return Qt::Key_Up;
+    case PadButton::Down: return Qt::Key_Down;
+    case PadButton::Left: return Qt::Key_Left;
+    case PadButton::Right: return Qt::Key_Right;
+    case PadButton::A: return Qt::Key_Return;
+    case PadButton::B: return Qt::Key_Escape;
+    case PadButton::LB: return Qt::Key_PageUp;
+    case PadButton::RB: return Qt::Key_PageDown;
+    default: return 0;
+    }
+}
+
+void sendKey(QWidget *target, int key)
+{
+    if (!target || !key)
+        return;
+    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+    QApplication::sendEvent(target, &press);
+    QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier);
+    QApplication::sendEvent(target, &release);
+}
+}
+
+// Route one controller press to whatever is on screen
+void MainWindow::padPressed(PadButton b)
+{
+    QWidget *active = QApplication::activeWindow();
+    if (!active)
+        return; // a game or another app has focus
+    if (QWidget *popup = QApplication::activePopupWidget()) {
+        sendKey(popup->focusWidget() ? popup->focusWidget() : popup, padKey(b));
+        return;
+    }
+    if (QWidget *modal = QApplication::activeModalWidget()) {
+        padDialog(modal, b);
+        return;
+    }
+    if (active != this)
+        return;
+    if (m_overlay->isVisible()) {
+        if (b == PadButton::B)
+            sendKey(m_overlay, Qt::Key_Escape);
+        return;
+    }
+    m_stack->currentWidget() == m_home ? padHome(b) : padPage(b);
+}
+
+// Message boxes and file dialogs
+void MainWindow::padDialog(QWidget *dialog, PadButton b)
+{
+    QWidget *focus = QApplication::focusWidget();
+    QWidget *target = focus ? focus : dialog;
+    const bool box = qobject_cast<QMessageBox *>(dialog) != nullptr;
+    switch (b) {
+    case PadButton::A:
+        sendKey(target, qobject_cast<QAbstractButton *>(focus) ? Qt::Key_Space : Qt::Key_Return);
+        break;
+    case PadButton::B: sendKey(dialog, Qt::Key_Escape); break;
+    case PadButton::Left:
+    case PadButton::Up: sendKey(target, box ? Qt::Key_Backtab : padKey(b)); break;
+    case PadButton::Right:
+    case PadButton::Down: sendKey(target, box ? Qt::Key_Tab : padKey(b)); break;
+    case PadButton::LB: sendKey(target, Qt::Key_Backtab); break;
+    case PadButton::RB: sendKey(target, Qt::Key_Tab); break;
+    default: break;
+    }
+}
+
+// Settings and game configuration pages
+void MainWindow::padPage(PadButton b)
+{
+    auto *page = dynamic_cast<PanePage *>(m_stack->currentWidget());
+    if (b == PadButton::B) {
+        if (page && page->onCancel)
+            page->onCancel();
+        return;
+    }
+    QWidget *target = QApplication::focusWidget();
+    sendKey(target ? target : m_stack->currentWidget(), padKey(b));
+}
+
+// Toolbar highlight
+void MainWindow::setToolFocus(bool on)
+{
+    m_toolFocus = on;
+    for (int i = 0; i < m_toolButtons.size(); ++i) {
+        QPushButton *button = m_toolButtons.at(i);
+        button->setProperty("pad", on && i == m_toolIndex);
+        button->style()->unpolish(button);
+        button->style()->polish(button);
+        button->update();
+    }
+}
+
+// Home screen
+void MainWindow::padHome(PadButton b)
+{
+    // Bumpers switch categories, triggers switch consoles
+    switch (b) {
+    case PadButton::LB: stepCategory(-1); return;
+    case PadButton::RB: stepCategory(1); return;
+    case PadButton::LT: stepSystem(-1); return;
+    case PadButton::RT: stepSystem(1); return;
+    default: break;
+    }
+
+    if (m_toolFocus) {
+        switch (b) {
+        case PadButton::Left:
+            m_toolIndex = qMax(0, m_toolIndex - 1);
+            setToolFocus(true);
+            break;
+        case PadButton::Right:
+            m_toolIndex = qMin(int(m_toolButtons.size()) - 1, m_toolIndex + 1);
+            setToolFocus(true);
+            break;
+        case PadButton::A: {
+            QPushButton *button = m_toolButtons.at(m_toolIndex);
+            setToolFocus(false);
+            button->click();
+            break;
+        }
+        case PadButton::Down:
+        case PadButton::B:
+        case PadButton::Y: setToolFocus(false); break;
+        default: break;
+        }
+        return;
+    }
+
+    switch (b) {
+    case PadButton::Left: sendKey(m_carousel, Qt::Key_Left); break;
+    case PadButton::Right: sendKey(m_carousel, Qt::Key_Right); break;
+    case PadButton::A: sendKey(m_carousel, Qt::Key_Return); break;
+    case PadButton::X: sendKey(m_carousel, Qt::Key_Menu); break;
+    case PadButton::Up:
+    case PadButton::Y: setToolFocus(true); break;
+    case PadButton::B: closeSearch(); break;
+    default: break;
+    }
 }
 
 // Highlighted entry
