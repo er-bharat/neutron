@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 #include "carousel.h"
 #include "pages.h"
+#include "startup.h"
 #include "sources.h"
 
 #include <QApplication>
@@ -29,6 +30,7 @@
 #include <functional>
 #include <QVariantAnimation>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QTime>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -175,6 +177,8 @@ MainWindow::MainWindow()
     setWindowTitle("umu Big Picture");
     resize(1280, 720);
     m_store.load();
+    m_sounds = new Sounds(this);
+    m_sounds->configure(m_store.settings);
 
     m_backdrop = new Backdrop;
     setCentralWidget(m_backdrop);
@@ -265,6 +269,27 @@ MainWindow::MainWindow()
     m_toolButtons = {search, m_sortButton, add, settings, quit};
 
     // Controller: events are queued so menus opened from a press get their own event loop
+    m_carousel->onMove = [this] { m_sounds->play(Sounds::Click); };
+    qApp->installEventFilter(this);
+
+    // Startup animation (its own audio replaces the startup sound)
+    const QString video = m_store.settings.value("startupVideo").toString().trimmed();
+    if (!video.isEmpty()) {
+        auto *intro = new StartupVideo(this);
+        if (intro->load(video, m_sounds->volume())) {
+            m_startup = intro;
+            intro->onFinished = [this] {
+                m_startup = nullptr;
+                m_carousel->setFocus();
+            };
+            QTimer::singleShot(150, intro, [intro] { intro->start(); });
+        } else {
+            delete intro;
+        }
+    }
+    if (!m_startup)
+        QTimer::singleShot(250, this, [this] { m_sounds->play(Sounds::Start); });
+
     m_pad = new Gamepad(this);
     m_pad->onPressed = [this](PadButton button) {
         QTimer::singleShot(0, this, [this, button] { padPressed(button); });
@@ -644,11 +669,19 @@ void MainWindow::padPressed(PadButton b)
     QWidget *active = QApplication::activeWindow();
     if (!active)
         return; // a game or another app has focus
+    if (m_startup && m_startup->active()) {
+        m_startup->skip();
+        return;
+    }
     if (QWidget *popup = QApplication::activePopupWidget()) {
+        if (padKey(b))
+            m_sounds->play(Sounds::Click);
         sendKey(popup->focusWidget() ? popup->focusWidget() : popup, padKey(b));
         return;
     }
     if (QWidget *modal = QApplication::activeModalWidget()) {
+        if (padKey(b))
+            m_sounds->play(Sounds::Click);
         padDialog(modal, b);
         return;
     }
@@ -659,7 +692,13 @@ void MainWindow::padPressed(PadButton b)
             sendKey(m_overlay, Qt::Key_Escape);
         return;
     }
-    m_stack->currentWidget() == m_home ? padHome(b) : padPage(b);
+    if (m_stack->currentWidget() == m_home) {
+        padHome(b);
+    } else {
+        if (padKey(b))
+            m_sounds->play(Sounds::Click);
+        padPage(b);
+    }
 }
 
 // Message boxes and file dialogs
@@ -712,6 +751,11 @@ void MainWindow::setToolFocus(bool on)
 // Home screen
 void MainWindow::padHome(PadButton b)
 {
+    // Moving along the carousel plays its own sound; every other press ticks here
+    const bool navigation = b != PadButton::Start && b != PadButton::Back;
+    if (navigation && (m_toolFocus || (b != PadButton::Left && b != PadButton::Right)))
+        m_sounds->play(Sounds::Click);
+
     // Bumpers switch categories, triggers switch consoles
     switch (b) {
     case PadButton::LB: stepCategory(-1); return;
@@ -796,6 +840,39 @@ void MainWindow::slideSearch(int width)
 // Search box keys and focus
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    // Anything the user does skips the startup video and is not passed on
+    if (m_startup && m_startup->active()
+        && (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride
+            || event->type() == QEvent::MouseButtonPress)) {
+        if (event->type() != QEvent::ShortcutOverride)
+            m_startup->skip();
+        return true;
+    }
+    if (event->type() == QEvent::MouseButtonPress) {
+        auto *button = qobject_cast<QAbstractButton *>(watched);
+        if (button && button->isEnabled()
+            && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton)
+            m_sounds->play(Sounds::Click);
+    } else if (event->type() == QEvent::MouseButtonRelease && qobject_cast<QMenu *>(watched)) {
+        m_sounds->play(Sounds::Click);
+    } else if (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride) {
+        // Every real key press clicks (shortcut keys only show up as ShortcutOverride)
+        switch (static_cast<QKeyEvent *>(event)->key()) {
+        case Qt::Key_Shift:
+        case Qt::Key_Control:
+        case Qt::Key_Alt:
+        case Qt::Key_AltGr:
+        case Qt::Key_Meta:
+        case Qt::Key_Super_L:
+        case Qt::Key_Super_R:
+        case Qt::Key_CapsLock:
+        case Qt::Key_NumLock:
+        case Qt::Key_ScrollLock:
+            break;
+        default:
+            m_sounds->play(Sounds::Click);
+        }
+    }
     if (watched == m_search) {
         if (event->type() == QEvent::KeyPress
             && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Down) {
@@ -1003,6 +1080,8 @@ void MainWindow::openSettings()
     PanePage *page = makeSettingsPage(m_store.settings);
     page->onSave = [this](const QJsonObject &values) {
         m_store.settings = values;
+        m_sounds->configure(values);
+        m_sounds->play(Sounds::Click);
         m_art.setApiKey(values.value("sgdbKey").toString());
         persist();
         QString error;
@@ -1216,5 +1295,9 @@ void MainWindow::closeEvent(QCloseEvent *e)
         m_process->waitForFinished(5000);
     }
     stopTracking();
+    if (!m_closing) {
+        m_closing = true;
+        m_sounds->playAndWait(Sounds::Close);
+    }
     e->accept();
 }

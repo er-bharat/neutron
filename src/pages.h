@@ -18,7 +18,8 @@ public:
     void pane(const QString &name);
     void note(const QString &text);
     void text(const QString &key, const QString &label, const QString &hint = {});
-    void path(const QString &key, const QString &label, bool directory, const QString &filter = {});
+    void path(const QString &key, const QString &label, bool directory, const QString &filter = {},
+              const QString &hint = {});
     void secret(const QString &key, const QString &label);
     void check(const QString &key, const QString &label);
     void choice(const QString &key, const QString &label,

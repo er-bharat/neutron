@@ -2,6 +2,7 @@
 #include "artwork.h"
 #include "core.h"
 #include "gamepad.h"
+#include "sound.h"
 
 #include <QElapsedTimer>
 #include <QMainWindow>
@@ -12,6 +13,7 @@ class Backdrop;
 class Carousel;
 class LaunchOverlay;
 class PanePage;
+class StartupVideo;
 class QHBoxLayout;
 class QLabel;
 class QLineEdit;
@@ -97,6 +99,9 @@ private:
     int m_toolIndex = 0;
     bool m_toolFocus = false;
     Gamepad *m_pad = nullptr;
+    Sounds *m_sounds = nullptr;
+    StartupVideo *m_startup = nullptr;
+    bool m_closing = false;
     QList<int> m_visible;
     QLineEdit *m_search;
     QVariantAnimation *m_searchSlide;

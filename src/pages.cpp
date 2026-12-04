@@ -11,10 +11,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QStandardPaths>
 #include <QTextCursor>
 #include <QVBoxLayout>
 
@@ -130,9 +132,10 @@ void PanePage::text(const QString &key, const QString &label, const QString &hin
 
 // Path field
 void PanePage::path(const QString &key, const QString &label, bool directory,
-                    const QString &filter)
+                    const QString &filter, const QString &hint)
 {
     auto *edit = new QLineEdit(m_values.value(key).toString());
+    edit->setPlaceholderText(hint);
     auto *browse = new QPushButton("Browse");
     auto *row = new QHBoxLayout;
     row->addWidget(edit, 1);
@@ -376,6 +379,8 @@ QJsonObject PanePage::values() const
 namespace {
 const char *kExe = "Programs (*.exe *.bat *.msi);;All files (*)";
 const char *kImages = "Images (*.png *.jpg *.jpeg *.webp)";
+const char *kVideos = "Videos (*.mp4 *.mkv *.webm *.mov *.avi);;All files (*)";
+const char *kSounds = "Sounds (*.wav);;All files (*)";
 const char *kEnvHint = "One per line, for example:\nDXVK_HUD=fps\nexport WINEDLLOVERRIDES=\"dinput8=n,b\"";
 }
 
@@ -433,10 +438,24 @@ PanePage *makeSettingsPage(const QJsonObject &settings)
     p->multiline("env", "Global exports", kEnvHint);
 
     p->pane("Emulators");
-    p->multiline("emulators", "Extension = command", "nes=fceux");
-    p->note("The left side is an extension (sfc) or a console (ps1, ps2, psp, gc, wii). "
-            "One per line. {rom} marks where the file goes, otherwise it is added at the end. "
-            "Example: sfc=retroarch -L /path/to/snes9x_libretro.so {rom}");
+    p->note("Choose the emulator for each console with Browse, or type a command. A field "
+            "left empty uses the default shown in grey. {rom} marks where the game file goes "
+            "in a command, otherwise it is added at the end. Example: "
+            "retroarch -L /path/to/core.so {rom}");
+    for (const Systems::Info &info : Systems::all()) {
+        if (QString(info.id) == "other")
+            continue;
+        const QString command = QString::fromLatin1(info.command);
+        QString hint = "no default, choose an emulator";
+        if (!command.isEmpty()) {
+            const QStringList parts = QProcess::splitCommand(command);
+            const bool found = !parts.isEmpty()
+                && !QStandardPaths::findExecutable(parts.first()).isEmpty();
+            hint = command + (found ? "" : "  (not installed)");
+        }
+        p->path("emu_" + QString::fromLatin1(info.id), QString::fromLatin1(info.label), false,
+                "All files (*)", hint);
+    }
     p->text("steamCmd", "Steam command", "steam");
     p->note("For Flatpak Steam use: flatpak run com.valvesoftware.Steam");
 
@@ -448,6 +467,15 @@ PanePage *makeSettingsPage(const QJsonObject &settings)
 
     p->pane("Interface");
     p->check("fullscreen", "Start fullscreen");
+    p->check("noSounds", "Mute sound effects");
+    p->text("soundVolume", "Sound volume (0-100)", "70");
+    p->path("soundClick", "Button click sound", false, kSounds);
+    p->path("soundStart", "Startup sound", false, kSounds);
+    p->path("soundClose", "Close sound", false, kSounds);
+    p->note("Sounds must be WAV files. An empty field uses the built-in sound.");
+    p->path("startupVideo", "Startup animation video", false, kVideos);
+    p->note("Plays fullscreen when the launcher starts, with its own audio instead of the "
+            "startup sound. Any key or button skips it. Empty means none. Needs Qt Multimedia.");
 
     p->pane("Power");
     p->text("quitCmd", "Quit command", "empty closes the launcher");

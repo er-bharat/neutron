@@ -113,10 +113,7 @@ void Store::load()
 {
     settings = QJsonObject{{"umuRun", "umu-run"}, {"fullscreen", true}, {"gsWidth", "1920"},
                            {"gsHeight", "1080"}, {"gsFullscreen", true},
-                           {"sgdbAuto", true}, {"steamCmd", "steam"},
-                           {"emulators", "nes=fceux\nfds=fceux\nsfc=snes9x-gtk\nsmc=snes9x-gtk\n"
-                                         "gb=mgba-qt\ngbc=mgba-qt\ngba=mgba-qt\n"
-                                         "n64=mupen64plus\nz64=mupen64plus\n"}};
+                           {"sgdbAuto", true}, {"steamCmd", "steam"}};
     games.clear();
 
     QFile f(configFile());
@@ -133,6 +130,41 @@ void Store::load()
     const QJsonObject saved = root.value("settings").toObject();
     for (auto it = saved.begin(); it != saved.end(); ++it)
         settings.insert(it.key(), it.value());
+
+    // Old "extension = command" list: move what maps to a console into its own setting
+    if (settings.contains("emulators")) {
+        QStringList keep;
+        const QStringList lines = settings.value("emulators").toString().split('\n');
+        for (const QString &raw : lines) {
+            const QString line = raw.trimmed();
+            const int eq = int(line.indexOf('='));
+            if (eq <= 0)
+                continue;
+            const QString left = line.left(eq).trimmed().toLower();
+            const QString command = line.mid(eq + 1).trimmed();
+            QString system;
+            for (const Systems::Info &info : Systems::all())
+                if (left == info.id)
+                    system = info.id;
+            if (system.isEmpty())
+                system = Systems::detect("rom." + left);
+            if (system.isEmpty() || system == "other") {
+                keep << line;
+                continue;
+            }
+            bool isDefault = false;
+            for (const Systems::Info &info : Systems::all())
+                if (system == info.id && command == info.command)
+                    isDefault = true;
+            const QString key = "emu_" + system;
+            if (!isDefault && settings.value(key).toString().isEmpty())
+                settings.insert(key, command);
+        }
+        if (keep.isEmpty())
+            settings.remove("emulators");
+        else
+            settings.insert("emulators", keep.join('\n'));
+    }
     const QJsonArray list = root.value("games").toArray();
     for (const auto &v : list)
         games.append(v.toObject());
@@ -254,6 +286,9 @@ QStringList gamescopeArgs(const QJsonObject &game, const QJsonObject &s)
 QStringList emulatorCommand(const QJsonObject &game, const QJsonObject &s, const QString &rom)
 {
     QString line = game.value("emulator").toString().trimmed();
+    const QString system = Systems::of(game);
+    if (line.isEmpty() && !system.isEmpty())
+        line = s.value("emu_" + system).toString().trimmed();
     if (line.isEmpty()) {
         const QString ext = QFileInfo(rom).suffix().toLower();
         const QStringList lines = s.value("emulators").toString().split('\n');
@@ -263,7 +298,6 @@ QStringList emulatorCommand(const QJsonObject &game, const QJsonObject &s, const
                 line = l.mid(eq + 1).trimmed();
         }
     }
-    const QString system = Systems::of(game);
     if (line.isEmpty()) {
         const QStringList lines = s.value("emulators").toString().split('\n');
         for (const QString &l : lines) {

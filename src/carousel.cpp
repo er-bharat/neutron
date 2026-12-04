@@ -303,6 +303,8 @@ void Carousel::select(int index)
     if (index == m_current)
         return;
     m_current = index;
+    if (onMove)
+        onMove();
     startSlide();
     preload();
     m_logoFade.stop();

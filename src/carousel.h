@@ -42,6 +42,7 @@ public:
     QPixmap selectedImage();
 
     std::function<void(int)> onSelected;
+    std::function<void()> onMove;
     std::function<void(int)> onActivated;
     std::function<void(int, QPoint)> onMenu;
     std::function<void()> onAdd;
