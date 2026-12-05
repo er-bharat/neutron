@@ -1,4 +1,5 @@
 #include "pages.h"
+#include "epic.h"
 #include "core.h"
 
 #include <QCheckBox>
@@ -12,11 +13,14 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QProcess>
+#include <QDesktopServices>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStandardPaths>
+#include <QTimer>
+#include <QUrl>
 #include <QTextCursor>
 #include <QVBoxLayout>
 
@@ -161,6 +165,36 @@ void PanePage::secret(const QString &key, const QString &label)
     m_form->addRow(label, edit);
     addRow({edit});
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->text().trimmed()); });
+}
+
+// Read-only text row
+QLabel *PanePage::status(const QString &label, const QString &text)
+{
+    auto *value = new QLabel(text);
+    value->setWordWrap(true);
+    m_form->addRow(label, value);
+    return value;
+}
+
+// Field that is not stored in the settings
+QLineEdit *PanePage::field(const QString &label, const QString &hint, bool hidden)
+{
+    auto *edit = new QLineEdit;
+    edit->setPlaceholderText(hint);
+    if (hidden)
+        edit->setEchoMode(QLineEdit::Password);
+    m_form->addRow(label, edit);
+    addRow({edit});
+    return edit;
+}
+
+// Button row
+QPushButton *PanePage::button(const QString &label)
+{
+    auto *action = new QPushButton(label);
+    m_form->addRow(action);
+    addRow({action});
+    return action;
 }
 
 // Checkbox
@@ -474,8 +508,58 @@ PanePage *makeSettingsPage(const QJsonObject &settings)
     p->path("soundClose", "Close sound", false, kSounds);
     p->note("Sounds must be WAV files. An empty field uses the built-in sound.");
     p->path("startupVideo", "Startup animation video", false, kVideos);
-    p->note("Plays fullscreen when the launcher starts, with its own audio instead of the "
-            "startup sound. Any key or button skips it. Empty means none. Needs Qt Multimedia.");
+    p->check("videoWithSound", "Also play the startup sound with the video");
+    p->note("The video plays fullscreen when the launcher starts. Any key or button skips it. "
+            "Empty means none. Needs Qt Multimedia. Without the option above, the video's own "
+            "audio replaces the startup sound.");
+
+    p->pane("Epic Games");
+    p->path("legendaryCmd", "Legendary program", false, "All files (*)", "legendary");
+    p->note("Epic games are started with Legendary (package: legendary), run through umu with "
+            "the Proton settings from the Proton pane. Log in once: open the login page, sign "
+            "in to Epic, then copy the authorization code from the page that appears. You can "
+            "paste the whole text of that page. The login page is "
+            + QString::fromLatin1(Epic::kLoginUrl) + " if the button cannot open a browser.");
+    QLabel *account = p->status("Account", "Checking...");
+    QLineEdit *code = p->field("Authorization code", "paste it here", true);
+    QPushButton *openLogin = p->button("1. Open the Epic login page");
+    QPushButton *logIn = p->button("2. Log in with the code");
+    QPushButton *logOut = p->button("Log out");
+    QPushButton *check = p->button("Check login status");
+
+    auto refresh = [p, account] {
+        account->setText("Checking...");
+        Epic::status(p->values(), p, [account](const QString &name, const QString &error) {
+            account->setText(!error.isEmpty() ? error
+                             : name.isEmpty() ? "Not logged in"
+                                              : "Logged in as " + name);
+        });
+    };
+    QObject::connect(check, &QPushButton::clicked, p, refresh);
+    QObject::connect(openLogin, &QPushButton::clicked, p, [account] {
+        if (!QDesktopServices::openUrl(QUrl(QString::fromLatin1(Epic::kLoginUrl))))
+            account->setText("Could not open a browser. Open " + QString::fromLatin1(Epic::kLoginUrl)
+                             + " on any device and copy the code.");
+    });
+    QObject::connect(logIn, &QPushButton::clicked, p, [p, account, code, refresh] {
+        account->setText("Logging in...");
+        Epic::login(p->values(), p, code->text(), [account, code, refresh](bool ok, const QString &message) {
+            if (ok)
+                code->clear();
+            account->setText(ok ? "Logged in" : "Login failed: " + message);
+            if (ok)
+                refresh();
+        });
+    });
+    QObject::connect(logOut, &QPushButton::clicked, p, [p, account, refresh] {
+        Epic::logout(p->values(), p, [account, refresh](bool ok, const QString &message) {
+            if (ok)
+                refresh();
+            else
+                account->setText("Log out failed: " + message);
+        });
+    });
+    QTimer::singleShot(0, p, refresh);
 
     p->pane("Power");
     p->text("quitCmd", "Quit command", "empty closes the launcher");
@@ -498,6 +582,11 @@ PanePage *makeGamePage(const QJsonObject &settings, const QJsonObject &game)
         p->text("appId", "Steam App ID");
         p->note("Set Proton and launch options for this game inside Steam. "
                 "Steam handles the launch, so Stop is not available here.");
+    } else if (kind == "epic") {
+        p->text("appId", "Epic app name");
+        p->text("args", "Arguments", "extra game arguments");
+        p->note("Started with: legendary launch <app name> --no-wine --wrapper umu-run. "
+                "Log in under Settings, Epic Games.");
     } else {
         if (kind == "rom") {
             p->path("exe", "ROM file", false);
@@ -526,7 +615,7 @@ PanePage *makeGamePage(const QJsonObject &settings, const QJsonObject &game)
     p->path("logo", "Logo (transparent PNG, up to 1280x720)", false, kImages);
     p->path("hero", "Background (1920x620 or 3840x1240)", false, kImages);
 
-    if (kind == "windows") {
+    if (kind == "windows" || kind == "epic") {
         p->pane("Proton");
         p->path("protonPath", "Proton override", true);
         p->path("prefix", "Prefix override", true);

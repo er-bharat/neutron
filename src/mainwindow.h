@@ -55,7 +55,8 @@ private:
     void openSortMenu();
     void openPowerMenu(QWidget *anchor);
     void runPowerAction(const QString &action);
-    void startTracking(const QString &gameId, const QString &steamApp = {});
+    void startTracking(const QString &gameId, const QString &steamApp = {},
+                       const QString &watchDir = {});
     void trackingTick();
     void saveSession();
     void stopTracking();
@@ -83,6 +84,7 @@ private:
     QString m_runningId;
     QString m_playId;
     QString m_playSteamApp;
+    QString m_playDir;
     qint64 m_playStart = 0;
     QElapsedTimer m_playClock;
     QElapsedTimer m_waitClock;

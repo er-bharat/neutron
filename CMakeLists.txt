@@ -20,6 +20,7 @@ add_executable(umu-bigpicture
     src/pages.cpp
     src/gamepad.cpp
     src/sound.cpp
+    src/epic.cpp
     src/startup.cpp
     src/mainwindow.cpp)
 target_link_libraries(umu-bigpicture PRIVATE Qt6::Widgets Qt6::Network)

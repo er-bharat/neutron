@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "epic.h"
 #include "carousel.h"
 #include "pages.h"
 #include "startup.h"
@@ -112,6 +113,8 @@ QString categoryOf(const QJsonObject &game)
     const QString type = Launcher::type(game);
     if (type == "steam")
         return "steam";
+    if (type == "epic")
+        return "epic";
     if (type == "windows")
         return "umu";
     if (type == "rom" || !Systems::of(game).isEmpty())
@@ -124,6 +127,7 @@ QString categoryLabel(const QString &id)
 {
     if (id == "umu") return "UMU";
     if (id == "steam") return "Steam";
+    if (id == "epic") return "Epic";
     if (id == "linux") return "Linux";
     if (id == "emu") return "Emulators";
     return "All";
@@ -272,7 +276,7 @@ MainWindow::MainWindow()
     m_carousel->onMove = [this] { m_sounds->play(Sounds::Click); };
     qApp->installEventFilter(this);
 
-    // Startup animation (its own audio replaces the startup sound)
+    // Startup animation (the startup sound plays with it only if the user chose that)
     const QString video = m_store.settings.value("startupVideo").toString().trimmed();
     if (!video.isEmpty()) {
         auto *intro = new StartupVideo(this);
@@ -287,7 +291,7 @@ MainWindow::MainWindow()
             delete intro;
         }
     }
-    if (!m_startup)
+    if (!m_startup || m_store.settings.value("videoWithSound").toBool())
         QTimer::singleShot(250, this, [this] { m_sounds->play(Sounds::Start); });
 
     m_pad = new Gamepad(this);
@@ -331,7 +335,9 @@ MainWindow::MainWindow()
 // Running game check
 bool MainWindow::running() const
 {
-    return m_process && m_process->state() != QProcess::NotRunning;
+    // Epic games: Legendary exits after starting the game, which is then followed by its folder
+    return (m_process && m_process->state() != QProcess::NotRunning)
+        || (!m_playId.isEmpty() && !m_playDir.isEmpty());
 }
 
 // Filtered and sorted list
@@ -390,7 +396,7 @@ void MainWindow::buildTabs()
             systems << Systems::of(game);
     }
     m_categories = QStringList{""};
-    for (const char *id : {"umu", "steam", "linux", "emu"})
+    for (const char *id : {"umu", "steam", "epic", "linux", "emu"})
         if (categories.contains(id))
             m_categories << id;
     if (!m_categories.contains(m_category))
@@ -450,7 +456,7 @@ void MainWindow::sortVisible()
     collator.setCaseSensitivity(Qt::CaseInsensitive);
 
     auto typeRank = [](const QJsonObject &g) {
-        return QStringList{"umu", "steam", "linux", "emu"}.indexOf(categoryOf(g));
+        return QStringList{"umu", "steam", "epic", "linux", "emu"}.indexOf(categoryOf(g));
     };
     auto consoleRank = [](const QJsonObject &g) {
         const QString id = Systems::of(g);
@@ -496,15 +502,17 @@ void MainWindow::sortVisible()
 }
 
 // Playtime start
-void MainWindow::startTracking(const QString &gameId, const QString &steamApp)
+void MainWindow::startTracking(const QString &gameId, const QString &steamApp,
+                               const QString &watchDir)
 {
     stopTracking();
     m_playId = gameId;
     m_playSteamApp = steamApp;
+    m_playDir = watchDir;
     m_playStart = QDateTime::currentSecsSinceEpoch();
     m_lastSaved = 0;
     m_playClock.invalidate();
-    if (steamApp.isEmpty())
+    if (steamApp.isEmpty() && watchDir.isEmpty())
         m_playClock.start();
     m_waitClock.start();
     m_playTimer.start();
@@ -513,8 +521,9 @@ void MainWindow::startTracking(const QString &gameId, const QString &steamApp)
 // Playtime polling
 void MainWindow::trackingTick()
 {
-    if (!m_playSteamApp.isEmpty()) {
-        const bool up = PlayTime::steamGameRunning(m_playSteamApp);
+    if (!m_playSteamApp.isEmpty() || !m_playDir.isEmpty()) {
+        const bool up = !m_playSteamApp.isEmpty() ? PlayTime::steamGameRunning(m_playSteamApp)
+                                                  : PlayTime::folderGameRunning(m_playDir);
         if (!m_playClock.isValid()) {
             if (up) {
                 m_playStart = QDateTime::currentSecsSinceEpoch();
@@ -560,6 +569,7 @@ void MainWindow::stopTracking()
     saveSession();
     m_playId.clear();
     m_playSteamApp.clear();
+    m_playDir.clear();
     refresh(selectedIndex());
 }
 
@@ -902,6 +912,7 @@ void MainWindow::addGames()
     QAction *windows = menu.addAction("Windows games (.exe)");
     QAction *installed = menu.addAction("Installed Linux games");
     QAction *steam = menu.addAction("Installed Steam games");
+    QAction *epic = menu.addAction("Installed Epic Games (Legendary)");
     QAction *roms = menu.addAction("Emulator ROMs");
     QAction *program = menu.addAction("Linux program or AppImage");
     QAction *command = menu.addAction("Custom command");
@@ -929,6 +940,18 @@ void MainWindow::addGames()
                                                          : Sources::installedLinuxGames();
         if (found.isEmpty())
             QMessageBox::information(this, "Add games", "No installed games were found.");
+        else
+            addEntries(Sources::pick(this, chosen->text(), found), false);
+    } else if (chosen == epic) {
+        QString error;
+        const QList<QJsonObject> found = Epic::installedGames(m_store.settings, &error);
+        if (!error.isEmpty())
+            QMessageBox::warning(this, "Epic Games", error);
+        else if (found.isEmpty())
+            QMessageBox::information(
+                this, "Epic Games",
+                "No installed Epic games were found. Log in under Settings, Epic Games, then "
+                "install a game with: legendary install <app name>");
         else
             addEntries(Sources::pick(this, chosen->text(), found), false);
     } else if (chosen == command) {
@@ -1181,11 +1204,11 @@ void MainWindow::play(int index)
     const QString kind = Launcher::type(game);
     const QString exe = game.value("exe").toString();
     const QString file = Launcher::expandHome(exe);
-    if (kind != "steam" && file.contains('/') && !QFileInfo::exists(file)) {
+    if (kind != "steam" && kind != "epic" && file.contains('/') && !QFileInfo::exists(file)) {
         QMessageBox::warning(this, name, "File not found. Fix it in Configure.");
         return;
     }
-    if (kind == "windows") {
+    if (kind == "windows" || kind == "epic") {
         QString error;
         if (!Launcher::linkRuntime(m_store.settings.value("steamrt4").toString(), &error)) {
             QMessageBox::warning(this, "steamrt4", error);
@@ -1227,7 +1250,7 @@ void MainWindow::play(int index)
         }
         return;
     }
-    if (kind == "windows" && spec.env.contains("WINEPREFIX"))
+    if ((kind == "windows" || kind == "epic") && spec.env.contains("WINEPREFIX"))
         QDir().mkpath(spec.env.value("WINEPREFIX"));
 
     const QString logDir =
@@ -1244,8 +1267,22 @@ void MainWindow::play(int index)
     m_process->setChildProcessModifier([] { ::setsid(); });
     m_runningId = game.value("id").toString();
 
+    // Legendary starts the game and exits, so an Epic game is followed by its install folder
+    QString watchDir;
+    if (kind == "epic") {
+        const QString dir = Launcher::expandHome(game.value("workDir").toString().isEmpty()
+                                                     ? QFileInfo(file).absolutePath()
+                                                     : game.value("workDir").toString());
+        if (dir.size() > 8 && dir != QDir::homePath())
+            watchDir = dir;
+    }
+
     connect(m_process, &QProcess::finished, this,
-            [this, name, log](int code, QProcess::ExitStatus status) {
+            [this, name, log, watchDir](int code, QProcess::ExitStatus status) {
+        if (!watchDir.isEmpty() && status == QProcess::NormalExit && code == 0) {
+            m_status->setText("Running " + name);
+            return;
+        }
         m_status->setText(status == QProcess::NormalExit && code == 0
                               ? name + " closed."
                               : name + " exited with an error. Log: " + log);
@@ -1266,7 +1303,7 @@ void MainWindow::play(int index)
 
     m_status->setText("Running " + name + " (first launch may download files)");
     showTransition();
-    startTracking(m_runningId);
+    startTracking(m_runningId, {}, watchDir);
     m_process->start(spec.program, spec.args);
     markPlayed();
 }
@@ -1276,9 +1313,13 @@ void MainWindow::stopGame()
 {
     if (!running())
         return;
-    const auto pid = static_cast<pid_t>(m_process->processId());
-    if (pid > 0)
-        ::kill(-pid, SIGTERM);
+    if (m_process && m_process->state() != QProcess::NotRunning) {
+        const auto pid = static_cast<pid_t>(m_process->processId());
+        if (pid > 0)
+            ::kill(-pid, SIGTERM);
+    }
+    if (!m_playDir.isEmpty())
+        PlayTime::stopFolderGame(m_playDir);
 }
 
 // Quit confirmation

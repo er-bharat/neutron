@@ -1,6 +1,11 @@
 #include "core.h"
+#include "epic.h"
 #include "discid.h"
 
+#include <csignal>
+#include <sys/types.h>
+
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -74,6 +79,54 @@ QString format(qint64 seconds)
     if (minutes < 60)
         return QString("%1 min").arg(minutes);
     return QString("%1 h %2 min").arg(minutes / 60).arg(minutes % 60);
+}
+
+namespace {
+// Process ids whose command line points into a folder, as a Linux path or as the
+// Windows path (Z:\\home\\...) that Wine and Proton processes show
+QList<qint64> folderProcesses(const QString &dir)
+{
+    QString clean = dir;
+    while (clean.size() > 1 && clean.endsWith('/'))
+        clean.chop(1);
+    const QByteArray unixDir = (clean + "/").toUtf8();
+    QString windows = clean;
+    windows.replace('/', '\\');
+    const QByteArray win = (windows + "\\").toLower().toUtf8();
+
+    QList<qint64> found;
+    const qint64 self = QCoreApplication::applicationPid();
+    const QStringList entries = QDir("/proc").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QString &pid : entries) {
+        if (pid.isEmpty() || !pid.at(0).isDigit() || pid.toLongLong() == self)
+            continue;
+        QFile f("/proc/" + pid + "/cmdline");
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QByteArray cmd = f.readAll();
+        if (cmd.contains(unixDir) || cmd.toLower().contains(win))
+            found.append(pid.toLongLong());
+    }
+    return found;
+}
+}
+
+// Game started from a folder is running
+bool folderGameRunning(const QString &dir)
+{
+    return !dir.isEmpty() && !folderProcesses(dir).isEmpty();
+}
+
+// Ask every process of a folder's game to quit
+int stopFolderGame(const QString &dir)
+{
+    int count = 0;
+    if (dir.isEmpty())
+        return count;
+    for (qint64 pid : folderProcesses(dir))
+        if (::kill(static_cast<pid_t>(pid), SIGTERM) == 0)
+            ++count;
+    return count;
 }
 
 // Steam game process check
@@ -527,6 +580,7 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
     auto &env = spec.env;
 
     const QString kind = type(g);
+    const bool epic = kind == "epic"; // launched by Legendary, run through umu like a Windows game
     const bool windows = kind == "windows";
     const QString exe = Launcher::expandHome(g.value("exe").toString());
     spec.workDir = Launcher::expandHome(g.value("workDir").toString());
@@ -542,7 +596,7 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
         return spec;
     }
 
-    if (windows) {
+    if (windows || epic) {
         const QString proton = Launcher::expandHome(pick(g, s, "protonPath"));
         if (!proton.isEmpty())
             env.insert("PROTONPATH", proton);
@@ -556,7 +610,9 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
 
         const QString gameId = g.value("gameId").toString().trimmed();
         env.insert("GAMEID", gameId.isEmpty() ? QStringLiteral("umu-default") : gameId);
-        const QString store = pick(g, s, "store");
+        QString store = pick(g, s, "store");
+        if (store.isEmpty() && epic)
+            store = "egs";
         if (!store.isEmpty())
             env.insert("STORE", store);
         const QString verb = g.value("protonVerb").toString();
@@ -594,7 +650,13 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
         cmd << "gamemoderun";
     cmd << QProcess::splitCommand(pick(g, s, "wrapper"));
     QStringList extra = QProcess::splitCommand(g.value("args").toString());
-    if (windows) {
+    if (epic) {
+        // legendary launch <app> --no-wine --wrapper umu-run
+        const QStringList legendary = Epic::command(s);
+        const QString umu = Launcher::expandHome(s.value("umuRun").toString());
+        cmd << legendary << "launch" << g.value("appId").toString() << "--no-wine" << "--wrapper"
+            << (umu.isEmpty() ? QStringLiteral("umu-run") : umu);
+    } else if (windows) {
         const QString umu = Launcher::expandHome(s.value("umuRun").toString());
         cmd << (umu.isEmpty() ? QStringLiteral("umu-run") : umu) << exe;
     } else {

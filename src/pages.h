@@ -7,6 +7,8 @@
 #include <vector>
 
 class QFormLayout;
+class QLabel;
+class QLineEdit;
 class QPushButton;
 class QScrollArea;
 
@@ -21,6 +23,10 @@ public:
     void path(const QString &key, const QString &label, bool directory, const QString &filter = {},
               const QString &hint = {});
     void secret(const QString &key, const QString &label);
+    // Rows that are not saved as settings: read-only text, a transient field, a button
+    QLabel *status(const QString &label, const QString &text);
+    QLineEdit *field(const QString &label, const QString &hint = {}, bool hidden = false);
+    QPushButton *button(const QString &label);
     void check(const QString &key, const QString &label);
     void choice(const QString &key, const QString &label,
                 const QList<QPair<QString, QString>> &items);

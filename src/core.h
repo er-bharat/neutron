@@ -34,6 +34,9 @@ qint64 total(const QJsonObject &game);
 qint64 recent(const QJsonObject &game, qint64 now);
 QString format(qint64 seconds);
 bool steamGameRunning(const QString &appId);
+// Processes (native or Wine/Proton) started from a game folder
+bool folderGameRunning(const QString &dir);
+int stopFolderGame(const QString &dir);
 }
 
 // Console detection
