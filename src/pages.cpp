@@ -520,7 +520,10 @@ PanePage *makeSettingsPage(const QJsonObject &settings)
             "in to Epic, then copy the authorization code from the page that appears. You can "
             "paste the whole text of that page. The login page is "
             + QString::fromLatin1(Epic::kLoginUrl) + " if the button cannot open a browser.");
-    QLabel *account = p->status("Account", "Checking...");
+    const QString saved = Epic::cachedAccount();
+    QLabel *account = p->status(
+        "Account", saved.isEmpty() ? "Not checked. Press Check login status."
+                                   : "Saved login: " + saved + " (press Check login status to verify)");
     QLineEdit *code = p->field("Authorization code", "paste it here", true);
     QPushButton *openLogin = p->button("1. Open the Epic login page");
     QPushButton *logIn = p->button("2. Log in with the code");
@@ -559,7 +562,6 @@ PanePage *makeSettingsPage(const QJsonObject &settings)
                 account->setText("Log out failed: " + message);
         });
     });
-    QTimer::singleShot(0, p, refresh);
 
     p->pane("Power");
     p->text("quitCmd", "Quit command", "empty closes the launcher");

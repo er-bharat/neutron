@@ -14,7 +14,7 @@ Steam games and emulator ROMs.
 
     cmake -B build -G Ninja
     cmake --build build
-    ./build/umu-bigpicture
+    ./build/neutron
 
 Needs Qt 6.2+ (Widgets and Network, with TLS support), and `umu-run` at runtime. `gamescope`, `mangohud` and `gamemoderun` are optional.
 
@@ -80,8 +80,8 @@ for Steam's game process, and the launcher must stay open. Time includes loading
 
 ## Files
 
-- Library: `~/.config/umu-bigpicture/library.json`
-- Artwork copies and logs: `~/.local/share/umu-bigpicture/`
+- Library: `~/.config/neutron/library.json`
+- Artwork copies and logs: `~/.local/share/neutron/`
 
 ## Notes
 

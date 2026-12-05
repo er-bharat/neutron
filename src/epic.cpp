@@ -5,7 +5,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QCoreApplication>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -66,25 +68,30 @@ QString lastLine(const QByteArray &out, const QByteArray &err)
     return lines.isEmpty() ? QString() : lines.last().trimmed();
 }
 
-// Run Legendary without blocking the interface
+// Run Legendary without blocking the interface. The process belongs to the application, not to
+// the settings page, so closing the page while it runs is safe: when it ends, the callback is
+// skipped if the page is gone.
 void run(const QJsonObject &settings, const QStringList &args, QObject *context,
          std::function<void(bool started, int code, const QByteArray &out, const QByteArray &err)>
              done)
 {
     QStringList cmd = Epic::command(settings);
-    auto *process = new QProcess(context);
+    const QPointer<QObject> alive(context);
+    auto *process = new QProcess(QCoreApplication::instance());
     process->setProgram(cmd.takeFirst());
     process->setArguments(cmd + args);
     QObject::connect(process, &QProcess::errorOccurred, process,
-                     [process, done](QProcess::ProcessError e) {
-        if (e == QProcess::FailedToStart) {
+                     [process, done, alive](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart)
+            return;
+        if (alive)
             done(false, -1, {}, {});
-            process->deleteLater();
-        }
+        process->deleteLater();
     });
     QObject::connect(process, &QProcess::finished, process,
-                     [process, done](int code, QProcess::ExitStatus) {
-        done(true, code, process->readAllStandardOutput(), process->readAllStandardError());
+                     [process, done, alive](int code, QProcess::ExitStatus) {
+        if (alive)
+            done(true, code, process->readAllStandardOutput(), process->readAllStandardError());
         process->deleteLater();
     });
     process->start();
@@ -114,6 +121,20 @@ QStringList Epic::command(const QJsonObject &settings)
         cmd << "legendary";
     cmd[0] = resolveProgram(Launcher::expandHome(cmd.first()));
     return cmd;
+}
+
+// Name from Legendary's saved login (user.json), nothing is run and no network is used
+QString Epic::cachedAccount()
+{
+    QString dir = qEnvironmentVariable("LEGENDARY_CONFIG_PATH");
+    if (dir.isEmpty()) {
+        const QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
+        dir = (base.isEmpty() ? QDir::homePath() + "/.config" : base) + "/legendary";
+    }
+    QFile file(dir + "/user.json");
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object().value("displayName").toString();
 }
 
 // Login state

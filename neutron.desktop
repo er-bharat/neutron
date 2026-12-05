@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=0.3
+Type=Application
+Name=Neutron
+GenericName=game launcher
+Comment=Game launcher ui for linux, manages all types of games proton epic steam emulators etc.
+Exec=neutron
+Icon=/usr/local/share/icons/hicolor/scalable/apps/neutron.svg
+Terminal=false
+Categories=Games
+StartupNotify=true
+StartupWMClass=neutron

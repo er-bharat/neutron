@@ -27,7 +27,7 @@ QMenu::item:selected { background: #1a9fff; }
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
-    QApplication::setApplicationName("umu-bigpicture");
+    QApplication::setApplicationName("neutron");
     QApplication::setStyle("Fusion");
     app.setStyleSheet(kStyle);
 

@@ -15,6 +15,10 @@ constexpr const char *kLoginUrl = "https://legendary.gl/epiclogin";
 // Legendary command line from the settings (default: legendary)
 QStringList command(const QJsonObject &settings);
 
+// Account name saved by Legendary's last login, read from its config file without running
+// anything; empty if there is none
+QString cachedAccount();
+
 // Account name through done(), empty when nobody is logged in; error is set when Legendary
 // could not be run
 void status(const QJsonObject &settings, QObject *context,

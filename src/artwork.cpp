@@ -20,7 +20,7 @@ QNetworkRequest request(const QUrl &url)
 {
     QNetworkRequest r(url);
     r.setTransferTimeout(20000);
-    r.setHeader(QNetworkRequest::UserAgentHeader, "umu-bigpicture/0.2");
+    r.setHeader(QNetworkRequest::UserAgentHeader, "neutron/0.2");
     return r;
 }
 
