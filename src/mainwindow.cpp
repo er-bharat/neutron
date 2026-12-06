@@ -250,7 +250,12 @@ MainWindow::MainWindow()
         const bool open = m_search->isVisible() && m_searchSlide->endValue().toInt() > 0;
         open ? closeSearch() : openSearch();
     });
-    connect(m_search, &QLineEdit::textChanged, this, [this] { refresh(selectedIndex()); });
+    // Filter after a short pause in typing, not after every keystroke
+    auto *searchDelay = new QTimer(this);
+    searchDelay->setSingleShot(true);
+    searchDelay->setInterval(90);
+    connect(searchDelay, &QTimer::timeout, this, [this] { refresh(selectedIndex()); });
+    connect(m_search, &QLineEdit::textChanged, searchDelay, qOverload<>(&QTimer::start));
     connect(m_search, &QLineEdit::returnPressed, this, [this] { m_carousel->setFocus(); });
     m_carousel->onSearch = [this] { openSearch(); };
     m_carousel->onSort = [this] { openSortMenu(); };
@@ -264,10 +269,15 @@ MainWindow::MainWindow()
     esc->setContext(Qt::WidgetWithChildrenShortcut);
     connect(esc, &QShortcut::activated, this, [this] { closeSearch(); });
 
+    // The clock only changes once a minute, so wake up exactly then
     auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, clock,
-            [clock] { clock->setText(QTime::currentTime().toString("HH:mm")); });
-    timer->start(5000);
+    timer->setSingleShot(true);
+    connect(timer, &QTimer::timeout, clock, [clock, timer] {
+        const QTime now = QTime::currentTime();
+        clock->setText(now.toString("HH:mm"));
+        timer->start((60 - now.second()) * 1000 - now.msec() + 50);
+    });
+    timer->start(0);
 
     connect(add, &QPushButton::clicked, this, [this] { addGames(); });
     connect(settings, &QPushButton::clicked, this, [this] { openSettings(); });

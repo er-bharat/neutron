@@ -146,10 +146,11 @@ void Sounds::configure(const QJsonObject &settings)
         m_files[i] = (!custom.isEmpty() && QFileInfo::exists(custom)) ? custom
                                                                       : defaultFile(Kind(i));
 #ifdef HAVE_QTMULTIMEDIA
-        if (!m_effects[i])
-            m_effects[i] = new QSoundEffect(this);
-        m_effects[i]->setSource(QUrl::fromLocalFile(m_files[i]));
-        m_effects[i]->setVolume(float(m_volume));
+        // Created on first use: when muted, the audio backend is never loaded
+        if (m_effects[i]) {
+            m_effects[i]->setSource(QUrl::fromLocalFile(m_files[i]));
+            m_effects[i]->setVolume(float(m_volume));
+        }
 #endif
     }
 }
@@ -166,8 +167,12 @@ void Sounds::play(Kind kind)
         m_clickClock.start();
     }
 #ifdef HAVE_QTMULTIMEDIA
-    if (m_effects[kind])
-        m_effects[kind]->play();
+    if (!m_effects[kind]) {
+        m_effects[kind] = new QSoundEffect(this);
+        m_effects[kind]->setSource(QUrl::fromLocalFile(m_files[kind]));
+        m_effects[kind]->setVolume(float(m_volume));
+    }
+    m_effects[kind]->play();
 #else
     // No Qt Multimedia: use whichever command line player is installed
     static QElapsedTimer clock;

@@ -11,6 +11,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QImageReader>
+#include <QImageWriter>
+#include <QSet>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QVariant>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
@@ -84,7 +90,7 @@ QString format(qint64 seconds)
 namespace {
 // Process ids whose command line points into a folder, as a Linux path or as the
 // Windows path (Z:\\home\\...) that Wine and Proton processes show
-QList<qint64> folderProcesses(const QString &dir)
+QList<qint64> folderProcesses(const QString &dir, bool firstOnly = false)
 {
     QString clean = dir;
     while (clean.size() > 1 && clean.endsWith('/'))
@@ -104,8 +110,11 @@ QList<qint64> folderProcesses(const QString &dir)
         if (!f.open(QIODevice::ReadOnly))
             continue;
         const QByteArray cmd = f.readAll();
-        if (cmd.contains(unixDir) || cmd.toLower().contains(win))
+        if (cmd.contains(unixDir) || cmd.toLower().contains(win)) {
             found.append(pid.toLongLong());
+            if (firstOnly)
+                break;
+        }
     }
     return found;
 }
@@ -114,7 +123,7 @@ QList<qint64> folderProcesses(const QString &dir)
 // Game started from a folder is running
 bool folderGameRunning(const QString &dir)
 {
-    return !dir.isEmpty() && !folderProcesses(dir).isEmpty();
+    return !dir.isEmpty() && !folderProcesses(dir, true).isEmpty();
 }
 
 // Ask every process of a folder's game to quit
@@ -149,42 +158,72 @@ bool steamGameRunning(const QString &appId)
 
 }
 
-// Library file path
-QString Store::configFile()
+namespace {
+
+const QString kConnection = QStringLiteral("library");
+
+bool sqlAvailable()
+{
+    return QSqlDatabase::isDriverAvailable("QSQLITE");
+}
+
+// Library file of older versions
+QString legacyJsonFile()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) + "/library.json";
 }
 
-// Artwork folder
-QString Store::artDir(const QString &gameId)
+QString jsonOf(const QJsonObject &o)
 {
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/art/" + gameId;
+    return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
 
-// Library loading
-void Store::load()
+// Settings values are stored as JSON so booleans and numbers keep their type
+QString encodeValue(const QJsonValue &v)
 {
-    settings = QJsonObject{{"umuRun", "umu-run"}, {"fullscreen", true}, {"gsWidth", "1920"},
-                           {"gsHeight", "1080"}, {"gsFullscreen", true},
-                           {"sgdbAuto", true}, {"steamCmd", "steam"}};
-    games.clear();
+    return QString::fromUtf8(QJsonDocument(QJsonArray{v}).toJson(QJsonDocument::Compact));
+}
 
-    QFile f(configFile());
-    if (!f.open(QIODevice::ReadOnly))
-        return;
-    QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
-    if (err.error != QJsonParseError::NoError) {
-        QFile::copy(configFile(), configFile() + ".broken-"
-                    + QString::number(QDateTime::currentSecsSinceEpoch()));
-        return;
+QJsonValue decodeValue(const QByteArray &raw)
+{
+    const QJsonArray a = QJsonDocument::fromJson(raw).array();
+    return a.isEmpty() ? QJsonValue(QJsonValue::Null) : a.at(0);
+}
+
+// Open (and create) the library database
+QSqlDatabase openLibrary(bool *ok)
+{
+    *ok = false;
+    if (!sqlAvailable())
+        return {};
+    QSqlDatabase db;
+    if (QSqlDatabase::contains(kConnection)) {
+        db = QSqlDatabase::database(kConnection, false);
+    } else {
+        QDir().mkpath(QFileInfo(Store::configFile()).absolutePath());
+        db = QSqlDatabase::addDatabase("QSQLITE", kConnection);
+        db.setDatabaseName(Store::configFile());
     }
-    const QJsonObject root = doc.object();
-    const QJsonObject saved = root.value("settings").toObject();
-    for (auto it = saved.begin(); it != saved.end(); ++it)
-        settings.insert(it.key(), it.value());
+    if (!db.isOpen() && !db.open())
+        return db;
+    QSqlQuery q(db);
+    q.exec("PRAGMA journal_mode=WAL");
+    q.exec("PRAGMA synchronous=NORMAL");
+    q.exec("PRAGMA busy_timeout=3000");
+    q.exec("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL) "
+           "WITHOUT ROWID");
+    q.exec("CREATE TABLE IF NOT EXISTS games(id TEXT PRIMARY KEY, pos INTEGER NOT NULL, "
+           "data TEXT NOT NULL) WITHOUT ROWID");
+    q.exec("CREATE INDEX IF NOT EXISTS games_pos ON games(pos)");
+    // Settings can hold an API key: readable by this user only
+    QFile::setPermissions(Store::configFile(), QFile::ReadOwner | QFile::WriteOwner);
+    *ok = true;
+    return db;
+}
 
-    // Old "extension = command" list: move what maps to a console into its own setting
+// Old "extension = command" emulator list becomes one setting per console
+void migrateEmulators(QJsonObject &settings)
+{
     if (settings.contains("emulators")) {
         QStringList keep;
         const QStringList lines = settings.value("emulators").toString().split('\n');
@@ -218,25 +257,218 @@ void Store::load()
         else
             settings.insert("emulators", keep.join('\n'));
     }
-    const QJsonArray list = root.value("games").toArray();
-    for (const auto &v : list)
-        games.append(v.toObject());
 }
 
-// Library saving
+// Id of a game for the database; entries without one get a stable stand-in
+QString rowId(const QJsonObject &g, int index, const QSet<QString> &taken)
+{
+    QString id = g.value("id").toString();
+    if (id.isEmpty())
+        id = QString("noid-%1").arg(index);
+    while (taken.contains(id))
+        id += "+";
+    return id;
+}
+
+}
+
+// Library file path: the SQLite database, or the old JSON file if SQLite is missing
+QString Store::configFile()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+           + (sqlAvailable() ? "/library.sqlite" : "/library.json");
+}
+
+// Artwork folder
+QString Store::artDir(const QString &gameId)
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/art/" + gameId;
+}
+
+// Library loading
+void Store::load()
+{
+    settings = QJsonObject{{"umuRun", "umu-run"}, {"fullscreen", true}, {"gsWidth", "1920"},
+                           {"gsHeight", "1080"}, {"gsFullscreen", true},
+                           {"sgdbAuto", true}, {"steamCmd", "steam"}};
+    games.clear();
+    savedSettings.clear();
+    savedGames.clear();
+
+    QJsonObject saved;
+    QList<QJsonObject> list;
+    bool loaded = false;
+    bool importLegacy = false;
+
+    bool dbOk = false;
+    QSqlDatabase db = openLibrary(&dbOk);
+    if (dbOk) {
+        QSqlQuery q(db);
+        if (q.exec("SELECT key, value FROM settings")) {
+            while (q.next())
+                saved.insert(q.value(0).toString(), decodeValue(q.value(1).toByteArray()));
+        }
+        if (q.exec("SELECT data FROM games ORDER BY pos")) {
+            while (q.next())
+                list.append(QJsonDocument::fromJson(q.value(0).toByteArray()).object());
+        }
+        loaded = !saved.isEmpty() || !list.isEmpty();
+    }
+
+    if (!loaded) {
+        // First start with the database (or no SQLite): read the old JSON file
+        QFile f(legacyJsonFile());
+        if (!f.open(QIODevice::ReadOnly))
+            return;
+        QJsonParseError err;
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+        if (err.error != QJsonParseError::NoError) {
+            QFile::copy(legacyJsonFile(), legacyJsonFile() + ".broken-"
+                        + QString::number(QDateTime::currentSecsSinceEpoch()));
+            return;
+        }
+        const QJsonObject root = doc.object();
+        saved = root.value("settings").toObject();
+        for (const auto &v : root.value("games").toArray())
+            list.append(v.toObject());
+        importLegacy = dbOk;
+    }
+
+    for (auto it = saved.begin(); it != saved.end(); ++it)
+        settings.insert(it.key(), it.value());
+    migrateEmulators(settings);
+    games = list;
+
+    if (dbOk) {
+        // Remember what the database holds so saving writes only what changed
+        if (!importLegacy) {
+            for (auto it = saved.begin(); it != saved.end(); ++it)
+                savedSettings.insert(it.key(), encodeValue(it.value()).toUtf8());
+            QSet<QString> taken;
+            for (int i = 0; i < games.size(); ++i) {
+                const QString id = rowId(games.at(i), i, taken);
+                taken.insert(id);
+                savedGames.insert(id, QByteArray::number(i) + ':' + jsonOf(games.at(i)).toUtf8());
+            }
+        } else if (save()) {
+            // Moved into the database: keep the old file as a backup
+            QFile::rename(legacyJsonFile(), legacyJsonFile() + ".migrated");
+        }
+    }
+}
+
+// Library saving: only rows that changed are written
 bool Store::save() const
 {
-    QDir().mkpath(QFileInfo(configFile()).absolutePath());
-    QJsonArray list;
-    for (const QJsonObject &g : games)
-        list.append(g);
-    QSaveFile f(configFile());
-    if (!f.open(QIODevice::WriteOnly))
+    bool ok = false;
+    QSqlDatabase db = openLibrary(&ok);
+    if (!ok) {
+        // No SQLite: write the JSON file as older versions did
+        QDir().mkpath(QFileInfo(legacyJsonFile()).absolutePath());
+        QJsonArray list;
+        for (const QJsonObject &g : games)
+            list.append(g);
+        QSaveFile f(legacyJsonFile());
+        if (!f.open(QIODevice::WriteOnly))
+            return false;
+        f.write(QJsonDocument(QJsonObject{{"settings", settings}, {"games", list}}).toJson());
+        if (!f.commit())
+            return false;
+        return QFile::setPermissions(legacyJsonFile(), QFile::ReadOwner | QFile::WriteOwner);
+    }
+
+    if (!db.transaction())
         return false;
-    f.write(QJsonDocument(QJsonObject{{"settings", settings}, {"games", list}}).toJson());
-    if (!f.commit())
+    bool good = true;
+    QHash<QString, QByteArray> nowSettings;
+    QHash<QString, QByteArray> nowGames;
+
+    QSqlQuery putSetting(db);
+    putSetting.prepare("INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)");
+    for (auto it = settings.begin(); it != settings.end(); ++it) {
+        const QByteArray raw = encodeValue(it.value()).toUtf8();
+        nowSettings.insert(it.key(), raw);
+        if (savedSettings.value(it.key()) == raw && savedSettings.contains(it.key()))
+            continue;
+        putSetting.bindValue(0, it.key());
+        putSetting.bindValue(1, QString::fromUtf8(raw));
+        good = putSetting.exec() && good;
+    }
+    QSqlQuery dropSetting(db);
+    dropSetting.prepare("DELETE FROM settings WHERE key = ?");
+    for (auto it = savedSettings.begin(); it != savedSettings.end(); ++it) {
+        if (nowSettings.contains(it.key()))
+            continue;
+        dropSetting.bindValue(0, it.key());
+        good = dropSetting.exec() && good;
+    }
+
+    QSqlQuery putGame(db);
+    putGame.prepare("INSERT OR REPLACE INTO games(id, pos, data) VALUES(?, ?, ?)");
+    QSet<QString> taken;
+    for (int i = 0; i < games.size(); ++i) {
+        const QString id = rowId(games.at(i), i, taken);
+        taken.insert(id);
+        const QString json = jsonOf(games.at(i));
+        const QByteArray tag = QByteArray::number(i) + ':' + json.toUtf8();
+        nowGames.insert(id, tag);
+        if (savedGames.value(id) == tag && savedGames.contains(id))
+            continue;
+        putGame.bindValue(0, id);
+        putGame.bindValue(1, i);
+        putGame.bindValue(2, json);
+        good = putGame.exec() && good;
+    }
+    QSqlQuery dropGame(db);
+    dropGame.prepare("DELETE FROM games WHERE id = ?");
+    for (auto it = savedGames.begin(); it != savedGames.end(); ++it) {
+        if (nowGames.contains(it.key()))
+            continue;
+        dropGame.bindValue(0, it.key());
+        good = dropGame.exec() && good;
+    }
+
+    if (!good || !db.commit()) {
+        db.rollback();
         return false;
-    return QFile::setPermissions(configFile(), QFile::ReadOwner | QFile::WriteOwner);
+    }
+    savedSettings = nowSettings;
+    savedGames = nowGames;
+    return true;
+}
+
+// Shrink artwork to what the interface can show, so originals are never kept at full size
+void Store::fitArt(const QString &file, const QString &kind)
+{
+    QImageReader reader(file);
+    reader.setAutoTransform(true);
+    const QSize size = reader.size();
+    if (!size.isValid())
+        return;
+    QSize limit(1920, 1080);
+    if (kind == "portrait")
+        limit = QSize(800, 1200);
+    else if (kind == "hero")
+        limit = QSize(2560, 1440);
+    else if (kind == "logo")
+        limit = QSize(1000, 500);
+    if (size.width() <= limit.width() && size.height() <= limit.height())
+        return;
+    reader.setScaledSize(size.scaled(limit, Qt::KeepAspectRatio));
+    const QImage image = reader.read();
+    if (image.isNull())
+        return;
+    const QByteArray suffix = QFileInfo(file).suffix().toLower().toLatin1();
+    const QString temp = file + ".new";
+    QImageWriter writer(temp, suffix);
+    if (suffix == "jpg" || suffix == "jpeg")
+        writer.setQuality(92);
+    if (writer.write(image)) {
+        QFile::remove(file);
+        QFile::rename(temp, file);
+    } else {
+        QFile::remove(temp);
+    }
 }
 
 // New game entry
@@ -265,7 +497,10 @@ QString Store::importArt(const QString &gameId, const QString &kind, const QStri
     const QString dest = QString("%1/%2-%3.%4").arg(dir, kind)
                              .arg(QDateTime::currentMSecsSinceEpoch())
                              .arg(QFileInfo(source).suffix().toLower());
-    return QFile::copy(source, dest) ? dest : source;
+    if (!QFile::copy(source, dest))
+        return source;
+    fitArt(dest, kind);
+    return dest;
 }
 
 namespace {

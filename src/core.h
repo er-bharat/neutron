@@ -1,4 +1,6 @@
 #pragma once
+#include <QByteArray>
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QProcessEnvironment>
@@ -16,6 +18,12 @@ struct Store {
     static QString artDir(const QString &gameId);
     static QJsonObject newGame(const QString &exePath);
     static QString importArt(const QString &gameId, const QString &kind, const QString &source);
+    // Downscale a stored picture to the largest size the interface uses for its kind
+    static void fitArt(const QString &file, const QString &kind);
+
+    // What the database already holds, so saving writes only the rows that changed
+    mutable QHash<QString, QByteArray> savedSettings;
+    mutable QHash<QString, QByteArray> savedGames;
 };
 
 // Prepared launch

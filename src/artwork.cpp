@@ -162,6 +162,7 @@ void ArtFetcher::fetchKind(int index)
                 QSaveFile out(file);
                 if (out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size()
                     && out.commit()) {
+                    Store::fitArt(file, kind); // keep only UI-sized pictures on disk
                     ++m_saved;
                     if (onArt)
                         onArt(m_job, kind, file);

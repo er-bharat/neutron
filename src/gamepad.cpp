@@ -1,6 +1,7 @@
 #include "gamepad.h"
 
 #include <QElapsedTimer>
+#include <QGuiApplication>
 #include <QHash>
 #include <QTimer>
 
@@ -79,7 +80,7 @@ Gamepad::Gamepad(QObject *parent) : QObject(parent), d(new Impl)
         d->open(i);
     connect(&d->timer, &QTimer::timeout, this, [this] { poll(); });
     d->timer.setTimerType(Qt::PreciseTimer);
-    d->timer.start(8);
+    d->timer.start(700); // adjusted in poll()
 }
 
 Gamepad::~Gamepad()
@@ -196,6 +197,13 @@ void Gamepad::poll()
         default: break;
         }
     }
+
+    // Poll rate follows what is useful: fast only while a controller is connected and the
+    // launcher is in front, slow while waiting for a hotplug or while a game has focus
+    const bool active = QGuiApplication::applicationState() == Qt::ApplicationActive;
+    const int wanted = d->pads.isEmpty() ? (active ? 700 : 1500) : (active ? 16 : 120);
+    if (d->timer.interval() != wanted)
+        d->timer.setInterval(wanted);
 
     // Held direction repeats
     if (d->heldDir >= 0 && d->sinceFire.elapsed() >= (d->repeating ? kRepeatMs : kFirstRepeatMs)) {

@@ -1,5 +1,6 @@
 #include "carousel.h"
 #include "core.h"
+#include "thumbs.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -43,43 +44,6 @@ void drawStable(QPainter &p, const QRectF &area, const QPixmap &pm, qreal dpr)
     p.drawPixmap(QRectF(x, area.top(), w, area.height()), pm, QRectF(pm.rect()));
 }
 
-// Background image work
-void runAsync(QObject *context, std::function<QImage()> work,
-              std::function<void(const QImage &)> done)
-{
-    QPointer<QObject> guard(context);
-    QThreadPool::globalInstance()->start([guard, work, done] {
-        const QImage image = work();
-        QMetaObject::invokeMethod(qApp, [guard, done, image] {
-            if (guard)
-                done(image);
-        }, Qt::QueuedConnection);
-    });
-}
-
-// Scaled image decoding
-QImage readScaled(const QString &path, const QSize &size, bool crop)
-{
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    const QSize original = reader.size();
-    const auto mode = crop ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio;
-    if (original.isValid()) {
-        const QSize wanted = original.scaled(size, mode);
-        if (wanted.width() < original.width())
-            reader.setScaledSize(wanted);
-    }
-    QImage image = reader.read();
-    if (image.isNull())
-        return image;
-    if (image.size() != image.size().scaled(size, mode))
-        image = image.scaled(size, mode, Qt::SmoothTransformation);
-    if (crop)
-        image = image.copy((image.width() - size.width()) / 2,
-                           (image.height() - size.height()) / 2, size.width(), size.height());
-    return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-}
-
 // Shaded background rendering
 QImage renderBackdrop(const QString &path, const QSize &size)
 {
@@ -87,7 +51,7 @@ QImage renderBackdrop(const QString &path, const QSize &size)
     out.fill(QColor(14, 20, 27));
     QPainter p(&out);
     if (!path.isEmpty()) {
-        const QImage hero = readScaled(path, size, true);
+        const QImage hero = Thumbs::load(path, size, true);
         if (!hero.isNull())
             p.drawImage(0, 0, hero);
     }
@@ -171,6 +135,8 @@ Backdrop::Backdrop(QWidget *parent) : QWidget(parent)
     m_fade.setEasingCurve(QEasingCurve::InOutSine);
     connect(&m_fade, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
         m_mix = v.toReal();
+        if (m_mix >= 1.0)
+            m_from = QPixmap(); // fully faded in, the old picture is not needed any more
         update();
     });
 }
@@ -193,8 +159,8 @@ void Backdrop::load()
         return;
     const quint64 token = ++m_token;
     const QString path = m_path;
-    runAsync(this, [path, target] { return renderBackdrop(path, target); },
-             [this, token](const QImage &image) {
+    Thumbs::async(this, 0, [path, target] { return renderBackdrop(path, target); },
+                  [this, token](const QImage &image) {
         if (token == m_token)
             fadeTo(QPixmap::fromImage(image));
     });
@@ -239,7 +205,7 @@ void Backdrop::paintEvent(QPaintEvent *)
 }
 
 // Carousel setup
-Carousel::Carousel(QWidget *parent) : QWidget(parent), m_cache(256 * 1024)
+Carousel::Carousel(QWidget *parent) : QWidget(parent), m_cache(64 * 1024) // KB: 64 MB of artwork
 {
     setFocusPolicy(Qt::StrongFocus);
     m_frame.setTimerType(Qt::PreciseTimer);
@@ -383,7 +349,7 @@ QRectF Carousel::cardRect(int index) const
 }
 
 // Cached artwork lookup
-QPixmap Carousel::art(const QString &path, const QSizeF &size, bool crop)
+QPixmap Carousel::art(const QString &path, const QSizeF &size, bool crop, int priority)
 {
     const QSize target = (size * devicePixelRatioF()).toSize();
     if (path.isEmpty() || target.isEmpty())
@@ -393,8 +359,9 @@ QPixmap Carousel::art(const QString &path, const QSizeF &size, bool crop)
         return *cached;
     if (!m_pending.contains(key)) {
         m_pending.insert(key);
-        runAsync(this, [path, target, crop] { return readScaled(path, target, crop); },
-                 [this, key](const QImage &image) {
+        Thumbs::async(this, priority,
+                      [path, target, crop] { return Thumbs::load(path, target, crop); },
+                      [this, key](const QImage &image) {
             m_pending.remove(key);
             m_cache.insert(key, new QPixmap(QPixmap::fromImage(image)),
                            int(image.sizeInBytes() / 1024) + 1);
@@ -407,15 +374,16 @@ QPixmap Carousel::art(const QString &path, const QSizeF &size, bool crop)
 // Neighbour artwork preload
 void Carousel::preload()
 {
-    const int last = qMin(int(m_games.size()) - 1, m_current + 8);
-    for (int i = qMax(0, m_current - 3); i <= last; ++i) {
+    const int last = qMin(int(m_games.size()) - 1, m_current + 5);
+    for (int i = qMax(0, m_current - 2); i <= last; ++i) {
         const QJsonObject &g = m_games.at(i);
         const QString tall = g.value("portrait").toString();
         const QString wide = g.value("landscape").toString();
-        art(tall.isEmpty() ? wide : tall, portraitSize(), true);
-        art(wide.isEmpty() ? tall : wide, landscapeSize(), true);
-        if (std::abs(i - m_current) <= 2)
-            art(g.value("logo").toString(), logoSize(), false);
+        const int distance = std::abs(i - m_current); // nearest cards are decoded first
+        art(tall.isEmpty() ? wide : tall, portraitSize(), true, distance);
+        art(wide.isEmpty() ? tall : wide, landscapeSize(), true, distance);
+        if (distance <= 2)
+            art(g.value("logo").toString(), logoSize(), false, distance);
     }
 }
 
@@ -423,6 +391,7 @@ void Carousel::preload()
 void Carousel::resizeEvent(QResizeEvent *)
 {
     m_cache.clear();
+    m_gray.clear();
     preload();
 }
 
@@ -435,7 +404,7 @@ QPixmap Carousel::gray(const QPixmap &pm)
     const auto found = m_gray.constFind(pm.cacheKey());
     if (found != m_gray.constEnd())
         return found.value();
-    if (m_gray.size() > 64)
+    if (m_gray.size() > 16)
         m_gray.clear();
     QPixmap out = QPixmap::fromImage(pm.toImage().convertToFormat(QImage::Format_Grayscale8));
     out.setDevicePixelRatio(pm.devicePixelRatio());
@@ -661,15 +630,20 @@ LaunchOverlay::LaunchOverlay(QWidget *parent) : QWidget(parent)
             return;
         m_spin.stop();
         hide();
+        // Full-screen pictures are only needed while the overlay is shown
+        ++m_token;
+        m_art = QPixmap();
+        m_logo = QPixmap();
+        m_cardImage = QPixmap();
         if (onClosed)
             onClosed();
     });
 
     m_spin.setInterval(16);
     connect(&m_spin, &QTimer::timeout, this, [this] {
+        const bool active = window()->isActiveWindow();
         // The game's own window taking focus means it has launched
-        if (!m_launched && !m_closing && m_launchClock.elapsed() > 600
-            && !window()->isActiveWindow())
+        if (!m_launched && !m_closing && m_launchClock.elapsed() > 600 && !active)
             m_launched = true;
         if (m_launched) {
             m_wheelAlpha -= 0.08;
@@ -677,14 +651,27 @@ LaunchOverlay::LaunchOverlay(QWidget *parent) : QWidget(parent)
                 m_wheelAlpha = 0.0;
                 m_spin.stop();
             }
-            update();
+            update(wheelArea());
             return;
         }
-        if (!window()->isActiveWindow())
+        // Not in front: no need to animate at full rate
+        const int wanted = active ? 16 : 250;
+        if (m_spin.interval() != wanted)
+            m_spin.setInterval(wanted);
+        if (!active)
             return;
         m_angle = std::fmod(m_angle + 6.0, 360.0);
-        update();
+        update(wheelArea());
     });
+}
+
+// Region taken by the loading wheel
+QRect LaunchOverlay::wheelArea() const
+{
+    const qreal radius = qMax(18.0, height() / 28.0);
+    const QPointF centre(width() / 2.0, height() * 5.0 / 6.0);
+    return QRectF(centre.x() - radius, centre.y() - radius, 2 * radius, 2 * radius)
+        .toAlignedRect().adjusted(-6, -6, 6, 6);
 }
 
 // Game is up: fade the loading wheel away
@@ -725,8 +712,8 @@ void LaunchOverlay::start(const QRect &card, const QPixmap &cardImage, const QSt
     if (target.isEmpty())
         return;
     if (!artPath.isEmpty()) {
-        runAsync(this, [artPath, target] { return readScaled(artPath, target, true); },
-                 [this, token](const QImage &image) {
+        Thumbs::async(this, -1, [artPath, target] { return Thumbs::load(artPath, target, true); },
+                      [this, token](const QImage &image) {
             if (token == m_token) {
                 m_art = QPixmap::fromImage(image);
                 update();
@@ -736,8 +723,9 @@ void LaunchOverlay::start(const QRect &card, const QPixmap &cardImage, const QSt
     if (!logoPath.isEmpty()) {
         const QSize logoBox(int(width() * 0.34 * devicePixelRatioF()),
                             int(height() * 0.28 * devicePixelRatioF()));
-        runAsync(this, [logoPath, logoBox] { return readScaled(logoPath, logoBox, false); },
-                 [this, token](const QImage &image) {
+        Thumbs::async(this, -1,
+                      [logoPath, logoBox] { return Thumbs::load(logoPath, logoBox, false); },
+                      [this, token](const QImage &image) {
             if (token == m_token) {
                 m_logo = QPixmap::fromImage(image);
                 update();
@@ -760,6 +748,14 @@ void LaunchOverlay::finish(const QRect &card)
 void LaunchOverlay::animateTo(qreal target)
 {
     m_zoom.stop();
+    if (target < m_progress) {
+        // Closing: quick start, soft landing on the card; shorter if cancelled mid-open
+        m_zoom.setDuration(int(380 * qBound(0.5, m_progress, 1.0)));
+        m_zoom.setEasingCurve(QEasingCurve::OutCubic);
+    } else {
+        m_zoom.setDuration(420);
+        m_zoom.setEasingCurve(QEasingCurve::InOutCubic);
+    }
     m_zoom.setStartValue(m_progress);
     m_zoom.setEndValue(target);
     m_zoom.start();
@@ -781,9 +777,13 @@ void LaunchOverlay::paintEvent(QPaintEvent *)
 
     const qreal t = m_progress;
     const QRectF from(m_card), to(rect());
-    const QRectF area(from.x() + (to.x() - from.x()) * t, from.y() + (to.y() - from.y()) * t,
-                      from.width() + (to.width() - from.width()) * t,
-                      from.height() + (to.height() - from.height()) * t);
+    // Edges on whole device pixels so the artwork does not shimmer while it moves
+    const qreal dpr = devicePixelRatioF();
+    auto snap = [dpr](qreal v) { return std::round(v * dpr) / dpr; };
+    const QRectF area(QPointF(snap(from.left() + (to.left() - from.left()) * t),
+                              snap(from.top() + (to.top() - from.top()) * t)),
+                      QPointF(snap(from.right() + (to.right() - from.right()) * t),
+                              snap(from.bottom() + (to.bottom() - from.bottom()) * t)));
     QPainterPath clip;
     clip.addRoundedRect(area, 8 * (1 - t), 8 * (1 - t));
     p.setClipPath(clip);
@@ -791,11 +791,15 @@ void LaunchOverlay::paintEvent(QPaintEvent *)
     drawCover(p, area, m_cardImage);
     p.setOpacity(t);
     drawCover(p, area, m_art);
-    p.fillRect(area, QColor(0, 0, 0, 90));
+    p.setOpacity(1.0);
+    // Dimming fades with the zoom, so the finished card matches the carousel exactly
+    p.fillRect(area, QColor(0, 0, 0, int(90 * t)));
 
     // Game logo, centred; fades in as the card fills the screen and out as it shrinks
     p.setClipping(false);
-    const qreal logoOpacity = qBound(0.0, (t - 0.35) / 0.65, 1.0);
+    // The logo leaves in the first part of the close, before the card shrinks far
+    const qreal logoOpacity = m_closing ? qBound(0.0, (t - 0.7) / 0.3, 1.0)
+                                        : qBound(0.0, (t - 0.35) / 0.65, 1.0);
     if (logoOpacity > 0.0) {
         p.setOpacity(logoOpacity);
         const QRectF box(0, 0, width() * 0.34, height() * 0.28);
@@ -818,8 +822,18 @@ void LaunchOverlay::paintEvent(QPaintEvent *)
         p.setOpacity(1.0);
     }
 
-    if (m_closing)
+    if (m_closing) {
+        // The selection ring fades in as the card lands, like the carousel's own
+        const qreal ring = qBound(0.0, (0.3 - t) / 0.3, 1.0);
+        if (ring > 0.0) {
+            p.setOpacity(ring);
+            p.setPen(QPen(Qt::white, 3));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(area.adjusted(-3, -3, 3, 3), 10, 10);
+            p.setOpacity(1.0);
+        }
         return;
+    }
     if (m_wheelAlpha <= 0.0)
         return;
     p.setOpacity(m_wheelAlpha);

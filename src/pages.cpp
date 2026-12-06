@@ -497,7 +497,7 @@ PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount,
     p->pane("Artwork");
     p->secret("sgdbKey", "SteamGridDB API key");
     p->note("Create a free key at steamgriddb.com under Preferences, API. "
-            "It is stored in plain text in library.json, readable only by your user.");
+            "It is stored in plain text in the library database, readable only by your user.");
     p->check("sgdbAuto", "Download artwork when games are added");
 
     p->pane("Interface");

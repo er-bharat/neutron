@@ -66,7 +66,7 @@ private:
     QRectF cardRect(int index) const;
     int hit(const QPointF &p) const;
     void openMenu(int index, QPoint globalPos);
-    QPixmap art(const QString &path, const QSizeF &size, bool crop);
+    QPixmap art(const QString &path, const QSizeF &size, bool crop, int priority = 0);
     QSizeF portraitSize() const;
     QSizeF landscapeSize() const;
     QSizeF logoSize() const;
@@ -107,6 +107,7 @@ protected:
 
 private:
     void animateTo(qreal target);
+    QRect wheelArea() const;
 
     QRect m_card;
     QPixmap m_cardImage, m_art, m_logo;

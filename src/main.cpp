@@ -1,6 +1,12 @@
 #include "mainwindow.h"
 
 #include <QApplication>
+#include <QDebug>
+#include <QFile>
+#include <QThreadPool>
+#include <QTimer>
+
+#include <malloc.h>
 
 // Application stylesheet
 static const char *kStyle = R"(
@@ -26,10 +32,36 @@ QMenu::item:selected { background: #1a9fff; }
 // Application entry
 int main(int argc, char *argv[])
 {
+    // glibc keeps freed memory around by default, which shows up as a big resident size after
+    // decoding images: fewer arenas, big blocks from mmap (returned at once), eager trimming
+    mallopt(M_ARENA_MAX, 2);
+    mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+    mallopt(M_TRIM_THRESHOLD, 256 * 1024);
+
     QApplication app(argc, argv);
+    // Image decoding runs on at most two threads: fewer wakeups and a lower memory peak
+    QThreadPool::globalInstance()->setMaxThreadCount(2);
     QApplication::setApplicationName("neutron");
     QApplication::setStyle("Fusion");
     app.setStyleSheet(kStyle);
+
+    // UMU_MEMLOG=1 prints where the resident memory is every 5 seconds (anonymous = our heap,
+    // file = shared libraries and plugins mapped from disk)
+    if (qEnvironmentVariableIsSet("UMU_MEMLOG")) {
+        auto *log = new QTimer(&app);
+        QObject::connect(log, &QTimer::timeout, log, [] {
+            QFile status("/proc/self/status");
+            if (!status.open(QIODevice::ReadOnly))
+                return;
+            QStringList parts;
+            for (const QByteArray &line : status.readAll().split('\n'))
+                if (line.startsWith("VmRSS") || line.startsWith("RssAnon")
+                    || line.startsWith("RssFile") || line.startsWith("RssShmem"))
+                    parts << QString::fromLatin1(line).simplified();
+            qInfo().noquote() << "memory:" << parts.join("  ");
+        });
+        log->start(5000);
+    }
 
     MainWindow window;
     if (window.startFullscreen())

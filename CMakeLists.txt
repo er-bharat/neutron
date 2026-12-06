@@ -4,7 +4,7 @@ project(neutron VERSION 0.3 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets Network)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets Network Sql)
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS Multimedia MultimediaWidgets)
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
@@ -22,8 +22,9 @@ add_executable(neutron
     src/sound.cpp
     src/epic.cpp
     src/startup.cpp
+    src/thumbs.cpp
     src/mainwindow.cpp)
-target_link_libraries(neutron PRIVATE Qt6::Widgets Qt6::Network)
+target_link_libraries(neutron PRIVATE Qt6::Widgets Qt6::Network Qt6::Sql)
 if(TARGET PkgConfig::SDL2)
     target_link_libraries(neutron PRIVATE PkgConfig::SDL2)
     target_compile_definitions(neutron PRIVATE HAVE_SDL2)
