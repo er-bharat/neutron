@@ -508,10 +508,13 @@ PanePage *makeSettingsPage(const QJsonObject &settings)
     p->path("soundClose", "Close sound", false, kSounds);
     p->note("Sounds must be WAV files. An empty field uses the built-in sound.");
     p->path("startupVideo", "Startup animation video", false, kVideos);
-    p->check("videoWithSound", "Also play the startup sound with the video");
-    p->note("The video plays fullscreen when the launcher starts. Any key or button skips it. "
-            "Empty means none. Needs Qt Multimedia. Without the option above, the video's own "
-            "audio replaces the startup sound.");
+    p->path("exitVideo", "Exit animation video", false, kVideos);
+    p->check("exitPlaysStartup", "Play the startup video on exit too");
+    p->check("videoWithSound", "Also play the startup and close sounds with the videos");
+    p->note("Videos play fullscreen when the launcher starts and when it quits. Any key or "
+            "button skips one. The exit video field wins over the option below it; with no "
+            "video, nothing plays. Needs Qt Multimedia. Without the sounds option, a video's "
+            "own audio replaces the startup or close sound.");
 
     p->pane("Epic Games");
     p->path("legendaryCmd", "Legendary program", false, "All files (*)", "legendary");

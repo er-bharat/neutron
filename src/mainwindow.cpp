@@ -30,6 +30,8 @@
 #include <QStyle>
 #include <functional>
 #include <QVariantAnimation>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QTime>
@@ -595,6 +597,46 @@ void MainWindow::openSortMenu()
         refresh(selectedIndex());
     }
     m_carousel->setFocus();
+}
+
+// Exit animation video and close sound, played to the end before the window goes
+void MainWindow::playExit()
+{
+    const QJsonObject &s = m_store.settings;
+    QString video = s.value("exitVideo").toString().trimmed();
+    if (video.isEmpty() && s.value("exitPlaysStartup").toBool())
+        video = s.value("startupVideo").toString().trimmed();
+
+    if (!video.isEmpty()) {
+        auto *clip = new StartupVideo(this);
+        clip->setHoldBlack(true);
+        if (clip->load(video, m_sounds->volume())) {
+            if (m_startup && m_startup->active())
+                m_startup->skip();
+            m_startup = clip;
+            QEventLoop loop;
+            bool finished = false;
+            clip->onFinished = [&loop, &finished] {
+                finished = true;
+                loop.quit();
+            };
+            QTimer::singleShot(15 * 60 * 1000, &loop, &QEventLoop::quit); // safety net
+            const bool withSound = s.value("videoWithSound").toBool();
+            QElapsedTimer clock;
+            clock.start();
+            clip->start();
+            if (withSound)
+                m_sounds->play(Sounds::Close);
+            if (!finished)
+                loop.exec();
+            m_startup = nullptr;
+            if (withSound)
+                m_sounds->waitFinished(Sounds::Close, clock.elapsed());
+            return;
+        }
+        delete clip;
+    }
+    m_sounds->playAndWait(Sounds::Close);
 }
 
 // Power menu: quit / power off / reboot, commands editable in Settings, Power
@@ -1338,7 +1380,7 @@ void MainWindow::closeEvent(QCloseEvent *e)
     stopTracking();
     if (!m_closing) {
         m_closing = true;
-        m_sounds->playAndWait(Sounds::Close);
+        playExit();
     }
     e->accept();
 }

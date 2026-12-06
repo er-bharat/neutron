@@ -55,6 +55,7 @@ private:
     void openSortMenu();
     void openPowerMenu(QWidget *anchor);
     void runPowerAction(const QString &action);
+    void playExit();
     void startTracking(const QString &gameId, const QString &steamApp = {},
                        const QString &watchDir = {});
     void trackingTick();

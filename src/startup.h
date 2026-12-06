@@ -14,6 +14,8 @@ public:
     void start();
     void skip();
     bool active() const { return !m_done; }
+    // At exit: stay black when the video ends instead of fading away
+    void setHoldBlack(bool hold) { m_hold = hold; }
 
     std::function<void()> onFinished;
 
@@ -24,4 +26,5 @@ private:
     struct Impl;
     Impl *d;
     bool m_done = false;
+    bool m_hold = false;
 };

@@ -18,6 +18,7 @@ public:
     void configure(const QJsonObject &settings);
     void play(Kind kind);
     void playAndWait(Kind kind);
+    void waitFinished(Kind kind, qint64 alreadyPlayedMs);
     double volume() const { return m_muted ? 0.0 : m_volume; }
 
 private:

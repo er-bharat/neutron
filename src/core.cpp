@@ -373,8 +373,12 @@ QStringList emulatorCommand(const QJsonObject &game, const QJsonObject &s, const
         part = Launcher::expandHome(part);
         part.replace("{rom}", rom);
     }
-    if (!placed)
+    if (!placed) {
+        // DOSBox config files are passed with -conf, programs are passed directly
+        if (system == "dos" && QFileInfo(rom).suffix().toLower() == "conf")
+            cmd << "-conf";
         cmd << rom;
+    }
     return cmd;
 }
 
@@ -407,6 +411,7 @@ const QList<Info> &all()
         {"dreamcast", "Dreamcast", "flycast"},
         {"pce", "PC Engine", ""},
         {"atari", "Atari 2600", "stella"},
+        {"dos", "DOS", "dosbox -exit"},
         {"other", "Other", ""}};
     return list;
 }
@@ -435,7 +440,7 @@ QString byExtension(const QString &ext)
         {"cso", "psp"}, {"pbp", "psp"},
         {"md", "genesis"}, {"gen", "genesis"}, {"smd", "genesis"},
         {"sms", "sms"}, {"gg", "gg"}, {"gdi", "dreamcast"}, {"cdi", "dreamcast"},
-        {"pce", "pce"}, {"a26", "atari"}};
+        {"pce", "pce"}, {"a26", "atari"}, {"com", "dos"}, {"bat", "dos"}};
     return map.value(ext);
 }
 
@@ -497,7 +502,8 @@ QString byFolder(const QString &path)
         {"psx", "ps1"}, {"playstation", "ps1"}, {"playstation2", "ps2"},
         {"gamecube", "gc"}, {"ngc", "gc"}, {"megadrive", "genesis"},
         {"mastersystem", "sms"}, {"gamegear", "gg"}, {"dc", "dreamcast"},
-        {"famicom", "nes"}, {"superfamicom", "snes"}};
+        {"famicom", "nes"}, {"superfamicom", "snes"}, {"dosbox", "dos"}, {"msdos", "dos"},
+        {"dosgames", "dos"}};
     QStringList parts = QFileInfo(path).absolutePath().toLower().split('/', Qt::SkipEmptyParts);
     for (int i = int(parts.size()) - 1; i >= 0; --i) {
         const QString part = QString(parts.at(i)).remove(' ');

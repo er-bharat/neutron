@@ -80,6 +80,11 @@ void StartupVideo::skip()
     m_done = true;
     d->player.stop();
     d->video->hide();
+    if (m_hold) {
+        if (onFinished)
+            onFinished();
+        return;
+    }
     auto *effect = new QGraphicsOpacityEffect(this);
     setGraphicsEffect(effect);
     auto *fade = new QPropertyAnimation(effect, "opacity", this);

@@ -197,8 +197,16 @@ void Sounds::playAndWait(Kind kind)
 {
     if (m_muted || m_volume <= 0.0 || m_files[kind].isEmpty())
         return;
-    const int expected = durationMs(kind);
     play(kind);
+    waitFinished(kind, 0);
+}
+
+// Keep the event loop running until a sound that started alreadyPlayedMs ago has finished
+void Sounds::waitFinished(Kind kind, qint64 alreadyPlayedMs)
+{
+    if (m_muted || m_volume <= 0.0 || m_files[kind].isEmpty())
+        return;
+    const int expected = std::max<qint64>(0, durationMs(kind) - alreadyPlayedMs);
 
     QElapsedTimer clock;
     clock.start();
