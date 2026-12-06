@@ -1,6 +1,6 @@
 # umu Big Picture
 
-A Qt6 fullscreen game launcher for Windows games (through umu-launcher), Linux games,
+A Qt6 fullscreen console like game launcher for Windows games (through umu-launcher), Linux games,
 Steam games and emulator ROMs.
 
 ## Build
@@ -46,7 +46,7 @@ to search and pick the game. It replaces the current images.
 
 ## Adding games
 
-Press **A** and choose:
+Press **A** or click + and choose:
 
 - **Windows games:** one or more `.exe` files, run through umu.
 - **Installed Linux games:** read from desktop entries (SuperTuxKart and so on, including Flatpak and Snap).
@@ -82,11 +82,3 @@ for Steam's game process, and the launcher must stay open. Time includes loading
 
 - Library: `~/.config/neutron/library.json`
 - Artwork copies and logs: `~/.local/share/neutron/`
-
-## Notes
-
-- **steamrt4 folder:** applied by symlinking `~/.local/share/umu/steamrt4` to it.
-  Clearing the setting leaves the link in place; remove it with `rm` (no trailing slash).
-- **No runtime updates** does not pin Proton. Choose a Proton folder path for that.
-- No gamepad input: Qt6 has no gamepad module (SDL would be the way to add it).
-- One game can run at a time.

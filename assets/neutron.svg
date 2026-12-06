@@ -8,7 +8,7 @@
    version="1.1"
    id="svg1"
    inkscape:version="1.4.4 (dcaf3e7d9e, 2026-05-05)"
-   sodipodi:docname="icon.svg"
+   sodipodi:docname="neutron.svg"
    xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
    xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
    xmlns:xlink="http://www.w3.org/1999/xlink"
@@ -24,9 +24,9 @@
      inkscape:pagecheckerboard="0"
      inkscape:deskcolor="#d1d1d1"
      inkscape:document-units="mm"
-     inkscape:zoom="0.7198092"
-     inkscape:cx="222.28113"
-     inkscape:cy="263.95884"
+     inkscape:zoom="0.50000001"
+     inkscape:cx="263.99999"
+     inkscape:cy="321.99999"
      inkscape:window-width="1260"
      inkscape:window-height="782"
      inkscape:window-x="0"
@@ -35,6 +35,30 @@
      inkscape:current-layer="layer1" />
   <defs
      id="defs1">
+    <linearGradient
+       id="linearGradient8"
+       inkscape:collect="always">
+      <stop
+         style="stop-color:#ffffff;stop-opacity:1;"
+         offset="0"
+         id="stop16" />
+      <stop
+         style="stop-color:#000000;stop-opacity:1;"
+         offset="1"
+         id="stop17" />
+    </linearGradient>
+    <linearGradient
+       id="linearGradient3"
+       inkscape:collect="always">
+      <stop
+         style="stop-color:#000000;stop-opacity:1;"
+         offset="0"
+         id="stop5" />
+      <stop
+         style="stop-color:#ffd3ed;stop-opacity:1;"
+         offset="1"
+         id="stop6" />
+    </linearGradient>
     <linearGradient
        id="linearGradient26"
        inkscape:collect="always">
@@ -240,19 +264,75 @@
        r="61.839755"
        gradientTransform="matrix(1,0,0,0.96910909,0,2.1080799)"
        gradientUnits="userSpaceOnUse" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#linearGradient3"
+       id="linearGradient6"
+       x1="96.091194"
+       y1="120.90983"
+       x2="38.130581"
+       y2="15.901325"
+       gradientUnits="userSpaceOnUse" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#linearGradient8"
+       id="linearGradient17"
+       x1="31.067125"
+       y1="58.555367"
+       x2="59.70916"
+       y2="99.5252"
+       gradientUnits="userSpaceOnUse"
+       gradientTransform="translate(44.613678,-22.559296)" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#linearGradient8"
+       id="linearGradient17-7"
+       x1="31.067125"
+       y1="58.555367"
+       x2="59.70916"
+       y2="99.5252"
+       gradientUnits="userSpaceOnUse"
+       gradientTransform="translate(-0.05846156,0.05517836)" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#linearGradient8"
+       id="linearGradient18"
+       gradientUnits="userSpaceOnUse"
+       gradientTransform="matrix(0.29643095,0,0,0.29617232,0.91000078,97.694408)"
+       x1="31.067125"
+       y1="58.555367"
+       x2="59.70916"
+       y2="99.5252" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#linearGradient8"
+       id="linearGradient20"
+       gradientUnits="userSpaceOnUse"
+       gradientTransform="matrix(0.29643095,0,0,0.29617232,106.97284,-8.0118534)"
+       x1="31.067125"
+       y1="58.555367"
+       x2="59.70916"
+       y2="99.5252" />
   </defs>
   <g
      inkscape:label="Layer 1"
      inkscape:groupmode="layer"
      id="layer1">
     <ellipse
-       style="display:inline;mix-blend-mode:multiply;fill:url(#radialGradient11);stroke:url(#radialGradient28);stroke-width:3.453;stroke-linecap:round;stroke-dasharray:none;paint-order:markers fill stroke"
+       style="display:inline;mix-blend-mode:normal;fill:url(#radialGradient11);stroke:url(#radialGradient28);stroke-width:3.453;stroke-linecap:round;stroke-dasharray:none;paint-order:markers fill stroke"
        id="path1"
        cx="67.407722"
        cy="68.242737"
        rx="60.113255"
        ry="59.92947"
        inkscape:label="shell" />
+    <ellipse
+       style="opacity:0.41798027;mix-blend-mode:normal;fill:url(#linearGradient6);fill-opacity:0.869906;stroke:none;stroke-width:0.00000001;stroke-linecap:round;paint-order:markers fill stroke"
+       id="path3"
+       cx="67.071289"
+       cy="68.287361"
+       rx="61.832806"
+       ry="61.739258" />
     <circle
        style="display:inline;fill:url(#radialGradient8);stroke:#000000;stroke-width:0.1;stroke-linecap:round;stroke-dasharray:none;paint-order:markers fill stroke"
        id="path2"
@@ -303,5 +383,33 @@
        height="2.1187344"
        x="10.44739"
        y="120.38877" />
+    <ellipse
+       style="opacity:0.19081858;mix-blend-mode:normal;fill:url(#linearGradient17);fill-opacity:0.869906;stroke:none;stroke-width:0.00000000828423;stroke-linecap:round;paint-order:markers fill stroke"
+       id="path6"
+       cx="90.041809"
+       cy="56.453682"
+       rx="24.99177"
+       ry="24.99505" />
+    <ellipse
+       style="opacity:0.1919363;mix-blend-mode:normal;fill:url(#linearGradient17-7);fill-opacity:0.869906;stroke:none;stroke-width:0.00000000828423;stroke-linecap:round;paint-order:markers fill stroke"
+       id="path6-2"
+       cx="45.369671"
+       cy="79.068161"
+       rx="24.99177"
+       ry="24.99505" />
+    <ellipse
+       style="opacity:0.19504747;mix-blend-mode:normal;fill:url(#linearGradient18);fill-opacity:0.869906;stroke:none;stroke-width:0.00000000245463;stroke-linecap:round;paint-order:markers fill stroke"
+       id="path6-2-3"
+       cx="14.376306"
+       cy="121.09587"
+       rx="7.4083338"
+       ry="7.4028425" />
+    <ellipse
+       style="opacity:0.19517423;mix-blend-mode:normal;fill:url(#linearGradient20);fill-opacity:0.869906;stroke:none;stroke-width:0.00000000245463;stroke-linecap:round;paint-order:markers fill stroke"
+       id="path6-2-3-8"
+       cx="120.43913"
+       cy="15.389609"
+       rx="7.4083338"
+       ry="7.4028425" />
   </g>
 </svg>
