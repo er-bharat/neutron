@@ -2,6 +2,7 @@
 
 A Qt6 fullscreen console like game launcher for Windows games (through umu-launcher), Linux games,
 Steam games and emulator ROMs.
+<img width="1920" height="1080" alt="2026-12-06_21-52-07" src="https://github.com/user-attachments/assets/b92f53fa-7bf2-4a4f-b3d2-c3cb2a6e8e3d" />
 
 ## Build
 
