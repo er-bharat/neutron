@@ -57,6 +57,8 @@ QString of(const QJsonObject &game);
 // Game launching
 namespace Launcher {
 QString type(const QJsonObject &game);
+// The game's file or folder was moved or deleted
+bool missingFile(const QJsonObject &game);
 QString expandHome(QString path);
 LaunchSpec build(const QJsonObject &settings, const QJsonObject &game);
 bool linkRuntime(const QString &runtimeDir, QString *error);

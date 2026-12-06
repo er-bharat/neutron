@@ -419,7 +419,8 @@ const char *kEnvHint = "One per line, for example:\nDXVK_HUD=fps\nexport WINEDLL
 }
 
 // Settings fields
-PanePage *makeSettingsPage(const QJsonObject &settings)
+PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount,
+                           std::function<int()> removeMissing)
 {
     auto *p = new PanePage("Settings", settings);
 
@@ -564,6 +565,22 @@ PanePage *makeSettingsPage(const QJsonObject &settings)
             else
                 account->setText("Log out failed: " + message);
         });
+    });
+
+    p->pane("Library");
+    QLabel *moved = p->status(
+        "Moved files",
+        missingCount == 0 ? QString("None, every game's file was found.")
+                          : QString("%1 game(s) have a file that was moved or deleted. They are "
+                                    "grayed out in the library.").arg(missingCount));
+    QPushButton *clearMoved = p->button("Remove all moved games");
+    clearMoved->setEnabled(missingCount > 0 && removeMissing);
+    QObject::connect(clearMoved, &QPushButton::clicked, p, [moved, clearMoved, removeMissing] {
+        const int removed = removeMissing();
+        if (removed < 0)
+            return;
+        moved->setText(QString("Removed %1 game(s).").arg(removed));
+        clearMoved->setEnabled(false);
     });
 
     p->pane("Power");

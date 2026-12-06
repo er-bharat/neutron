@@ -427,6 +427,22 @@ void Carousel::resizeEvent(QResizeEvent *)
 }
 
 // Home screen painting
+// Gray copy of artwork, for games whose file is gone
+QPixmap Carousel::gray(const QPixmap &pm)
+{
+    if (pm.isNull())
+        return pm;
+    const auto found = m_gray.constFind(pm.cacheKey());
+    if (found != m_gray.constEnd())
+        return found.value();
+    if (m_gray.size() > 64)
+        m_gray.clear();
+    QPixmap out = QPixmap::fromImage(pm.toImage().convertToFormat(QImage::Format_Grayscale8));
+    out.setDevicePixelRatio(pm.devicePixelRatio());
+    m_gray.insert(pm.cacheKey(), out);
+    return out;
+}
+
 void Carousel::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
@@ -488,8 +504,9 @@ void Carousel::paintEvent(QPaintEvent *)
             art(tallPath.isEmpty() ? widePath : tallPath, portraitSize(), true);
         const QPixmap wide =
             art(widePath.isEmpty() ? tallPath : widePath, landscapeSize(), true);
-        const QPixmap &first = tall.isNull() ? wide : tall;
-        const QPixmap &second = wide.isNull() ? tall : wide;
+        const bool gone = g.value("missing").toBool();
+        const QPixmap first = gone ? gray(tall.isNull() ? wide : tall) : (tall.isNull() ? wide : tall);
+        const QPixmap second = gone ? gray(wide.isNull() ? tall : wide) : (wide.isNull() ? tall : wide);
         const qreal dpr = devicePixelRatioF();
         if (focus < 1.0)
             drawStable(p, r, first, dpr);
@@ -504,6 +521,15 @@ void Carousel::paintEvent(QPaintEvent *)
             p.drawText(r.adjusted(10, 10, -10, -10), Qt::AlignCenter | Qt::TextWordWrap,
                        g.value("name").toString());
         }
+        if (gone) {
+            // Dim the card and mark it
+            p.fillRect(r, QColor(20, 20, 24, 120));
+            const qreal strip = QFontMetricsF(font).height() * 1.7;
+            const QRectF badge(r.left(), r.bottom() - strip, r.width(), strip);
+            p.fillRect(badge, QColor(0, 0, 0, 180));
+            p.setPen(QColor(255, 200, 90));
+            p.drawText(badge, Qt::AlignCenter, "File moved");
+        }
         p.restore();
 
         if (i == m_current) {
@@ -517,7 +543,8 @@ void Carousel::paintEvent(QPaintEvent *)
     p.setPen(Qt::white);
     const qreal lineHeight = QFontMetricsF(font).height();
     const QRectF nameLine(margin, sel.bottom() + 10, width() - 2 * margin, lineHeight);
-    p.drawText(nameLine, Qt::AlignLeft | Qt::AlignTop, name);
+    p.drawText(nameLine, Qt::AlignLeft | Qt::AlignTop,
+               game.value("missing").toBool() ? name + "   (file moved or deleted)" : name);
 
     const qint64 total = PlayTime::total(game);
     QString played = "Not played yet";

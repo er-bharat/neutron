@@ -6,6 +6,7 @@
 
 #include <QElapsedTimer>
 #include <QMainWindow>
+#include <QSet>
 #include <QProcess>
 #include <QTimer>
 
@@ -71,6 +72,8 @@ private:
     void padDialog(QWidget *dialog, PadButton button);
     void setToolFocus(bool on);
     void persist();
+    bool updateMissing();
+    int removeMissing();
     bool running() const;
 
     Store m_store;
@@ -86,6 +89,8 @@ private:
     QString m_playId;
     QString m_playSteamApp;
     QString m_playDir;
+    QSet<QString> m_missing;
+    bool m_missingReady = false;
     qint64 m_playStart = 0;
     QElapsedTimer m_playClock;
     QElapsedTimer m_waitClock;

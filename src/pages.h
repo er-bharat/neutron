@@ -63,5 +63,6 @@ private:
     std::vector<std::function<void()>> m_refreshers;
 };
 
-PanePage *makeSettingsPage(const QJsonObject &settings);
+PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount = 0,
+                           std::function<int()> removeMissing = {});
 PanePage *makeGamePage(const QJsonObject &settings, const QJsonObject &game);

@@ -1,6 +1,7 @@
 #pragma once
 #include <QCache>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QJsonObject>
 #include <QPixmap>
 #include <QSet>
@@ -74,6 +75,8 @@ private:
     void step();
 
     QList<QJsonObject> m_games;
+    QHash<qint64, QPixmap> m_gray;
+    QPixmap gray(const QPixmap &pm);
     int m_current = 0;
     qreal m_pos = 0.0;
     qreal m_from = 0.0;

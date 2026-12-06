@@ -578,6 +578,25 @@ QString Launcher::type(const QJsonObject &game)
     return t.isEmpty() ? QStringLiteral("windows") : t;
 }
 
+// File of an entry no longer exists
+bool Launcher::missingFile(const QJsonObject &g)
+{
+    const QString kind = type(g);
+    if (kind == "steam")
+        return false;
+    const QString exe = expandHome(g.value("exe").toString().trimmed());
+    if (kind == "epic" && exe.isEmpty()) {
+        const QString dir = expandHome(g.value("workDir").toString().trimmed());
+        return !dir.isEmpty() && !QFileInfo::exists(dir);
+    }
+    // Plain command names (looked up in PATH) cannot be checked
+    if (!exe.isEmpty() && (kind != "native" || exe.contains('/')) && !QFileInfo::exists(exe))
+        return true;
+    // Custom commands that open a ROM
+    const QString rom = Systems::romPath(g);
+    return !rom.isEmpty() && !QFileInfo::exists(expandHome(rom));
+}
+
 // Launch command and environment
 LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
 {

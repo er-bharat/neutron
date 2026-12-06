@@ -359,9 +359,15 @@ void MainWindow::refresh(int select)
     }
     sortVisible();
 
+    if (!m_missingReady)
+        updateMissing();
     QList<QJsonObject> shown;
-    for (int i : std::as_const(m_visible))
-        shown.append(m_store.games.at(i));
+    for (int i : std::as_const(m_visible)) {
+        QJsonObject game = m_store.games.at(i);
+        if (m_missing.contains(game.value("id").toString()))
+            game.insert("missing", true);
+        shown.append(game);
+    }
     int position = int(m_visible.indexOf(select));
     if (position < 0)
         position = select < 0 ? 0 : qMin(previous, qMax(0, int(shown.size()) - 1));
@@ -892,6 +898,10 @@ void MainWindow::slideSearch(int width)
 // Search box keys and focus
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    // Back in the launcher: files may have been moved meanwhile
+    if (watched == this && event->type() == QEvent::WindowActivate && m_missingReady
+        && m_stack->currentWidget() == m_home && updateMissing())
+        refresh(selectedIndex());
     // Anything the user does skips the startup video and is not passed on
     if (m_startup && m_startup->active()
         && (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride
@@ -1011,18 +1021,34 @@ void MainWindow::addGames()
 // Library insertion
 void MainWindow::addEntries(const QList<QJsonObject> &entries, bool tidyNames)
 {
+    // Same game or same file, however it was written (~, symlinks, ./)
     auto identity = [](const QJsonObject &g) {
-        return QStringList{Launcher::type(g), g.value("exe").toString(),
-                           g.value("args").toString(), g.value("appId").toString()}
-            .join('\n');
+        const QString kind = Launcher::type(g);
+        if (kind == "steam" || kind == "epic")
+            return kind + "\n" + g.value("appId").toString();
+        const QString exe = Launcher::expandHome(g.value("exe").toString().trimmed());
+        QString path = exe;
+        if (exe.contains('/')) {
+            path = QFileInfo(exe).canonicalFilePath();
+            if (path.isEmpty())
+                path = QDir::cleanPath(QFileInfo(exe).absoluteFilePath());
+        }
+        return QStringLiteral("file\n") + path + "\n" + g.value("args").toString().trimmed();
     };
+    QSet<QString> known;
+    for (const QJsonObject &g : std::as_const(m_store.games))
+        known.insert(identity(g));
+
     int firstNew = -1;
+    int added = 0;
+    int skipped = 0;
     for (const QJsonObject &game : entries) {
-        bool known = false;
-        for (const QJsonObject &g : std::as_const(m_store.games))
-            known = known || identity(g) == identity(game);
-        if (known)
+        if (known.contains(identity(game))) {
+            ++skipped;
             continue;
+        }
+        known.insert(identity(game));
+        ++added;
         if (firstNew < 0)
             firstNew = int(m_store.games.size());
         m_store.games.append(game);
@@ -1041,8 +1067,60 @@ void MainWindow::addEntries(const QList<QJsonObject> &entries, bool tidyNames)
         m_category.clear();
         m_system.clear();
         detectSystems();
+        updateMissing();
         refresh(firstNew);
     }
+    if (skipped > 0) {
+        const QString text = added == 0
+            ? QString(skipped == 1 ? "That game is already in the library."
+                                   : "Those games are already in the library.")
+            : QString("%1 added, %2 already in the library.").arg(added).arg(skipped);
+        m_status->setText(text);
+        if (added == 0)
+            QMessageBox::information(this, "Add games", text);
+    }
+}
+
+// Recheck which games lost their file; true if anything changed
+bool MainWindow::updateMissing()
+{
+    QSet<QString> now;
+    for (const QJsonObject &game : std::as_const(m_store.games))
+        if (Launcher::missingFile(game))
+            now.insert(game.value("id").toString());
+    const bool changed = now != m_missing || !m_missingReady;
+    m_missing = now;
+    m_missingReady = true;
+    return changed;
+}
+
+// Remove every game whose file is gone; returns how many, or -1 if cancelled
+int MainWindow::removeMissing()
+{
+    updateMissing();
+    QList<int> gone;
+    for (int i = 0; i < m_store.games.size(); ++i) {
+        const QString id = m_store.games.at(i).value("id").toString();
+        if (m_missing.contains(id) && !(running() && id == m_runningId))
+            gone.append(i);
+    }
+    if (gone.isEmpty())
+        return 0;
+    if (QMessageBox::question(this, "Remove moved games",
+            QString("Remove %1 game(s) whose file was moved or deleted from the library?\n"
+                    "If a drive is just not mounted, mount it first. Game files are not touched.")
+                .arg(gone.size())) != QMessageBox::Yes)
+        return -1;
+    for (int n = int(gone.size()) - 1; n >= 0; --n) {
+        const QString id = m_store.games.at(gone.at(n)).value("id").toString();
+        if (!id.isEmpty())
+            QDir(Store::artDir(id)).removeRecursively();
+        m_store.games.removeAt(gone.at(n));
+    }
+    persist();
+    updateMissing();
+    refresh(int(m_store.games.size()));
+    return int(gone.size());
 }
 
 // Entry lookup
@@ -1142,7 +1220,9 @@ void MainWindow::openSettings()
 {
     if (m_stack->currentWidget() != m_home)
         return;
-    PanePage *page = makeSettingsPage(m_store.settings);
+    updateMissing();
+    PanePage *page = makeSettingsPage(m_store.settings, int(m_missing.size()),
+                                      [this] { return removeMissing(); });
     page->onSave = [this](const QJsonObject &values) {
         m_store.settings = values;
         m_sounds->configure(values);
@@ -1176,6 +1256,7 @@ void MainWindow::configure(int index)
                 game.insert(key, m_store.games.at(index).value(key));
         m_store.games[index] = game;
         detectSystems();
+        updateMissing();
         persist();
         closePage();
         refresh(index);
