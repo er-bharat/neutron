@@ -135,8 +135,12 @@ Backdrop::Backdrop(QWidget *parent) : QWidget(parent)
     m_fade.setEasingCurve(QEasingCurve::InOutSine);
     connect(&m_fade, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
         m_mix = v.toReal();
-        if (m_mix >= 1.0)
+        if (m_mix >= 1.0) {
             m_from = QPixmap(); // fully faded in, the old picture is not needed any more
+        } else if (m_mix - m_drawnMix < 1.0 / 16) {
+            return; // a full-window blend per animation tick is costly: ~16 steps is plenty
+        }
+        m_drawnMix = m_mix;
         update();
     });
 }
@@ -182,6 +186,7 @@ void Backdrop::fadeTo(const QPixmap &next)
     m_to = next;
     m_fade.stop();
     m_mix = 0.0;
+    m_drawnMix = 0.0;
     m_fade.start();
 }
 
@@ -195,8 +200,14 @@ void Backdrop::resizeEvent(QResizeEvent *)
 void Backdrop::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
-    p.fillRect(rect(), QColor(14, 20, 27));
-    if (!m_from.isNull() && m_mix < 1.0)
+    // The pictures are opaque and cover the window, so the fill is only needed when
+    // nothing opaque is drawn first (saves a full-window pass per frame)
+    const bool fading = m_mix < 1.0;
+    const bool fromOpaque = fading && !m_from.isNull();
+    const bool toOpaque = !m_to.isNull() && !fading;
+    if (!fromOpaque && !toOpaque)
+        p.fillRect(rect(), QColor(14, 20, 27));
+    if (fromOpaque)
         p.drawPixmap(rect(), m_from);
     if (!m_to.isNull()) {
         p.setOpacity(m_mix);
@@ -216,7 +227,23 @@ Carousel::Carousel(QWidget *parent) : QWidget(parent), m_cache(64 * 1024) // KB:
     m_logoFade.setEasingCurve(QEasingCurve::OutCubic);
     connect(&m_logoFade, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
         m_intro = v.toReal();
-        update();
+        update(logoRect());
+    });
+
+    // Shine across the selected card: holds while the slide settles, then sweeps once
+    m_shineAnim.setDuration(950);
+    m_shineAnim.setEasingCurve(QEasingCurve::Linear);
+    m_shineAnim.setKeyValueAt(0.0, 0.0);
+    m_shineAnim.setKeyValueAt(0.25, 0.0);
+    m_shineAnim.setKeyValueAt(1.0, 1.0);
+    connect(&m_shineAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_shine = v.toReal();
+        if (!m_games.isEmpty())
+            update(cardRect(m_current).toAlignedRect().adjusted(-6, -6, 6, 6));
+    });
+    connect(&m_shineAnim, &QVariantAnimation::finished, this, [this] {
+        m_shine = 1.0;
+        update(cardStrip());
     });
 }
 
@@ -242,7 +269,7 @@ void Carousel::step()
         m_pos = m_current;
         m_frame.stop();
     }
-    update();
+    update(cardStrip());
 }
 
 // Card list update
@@ -269,6 +296,7 @@ void Carousel::select(int index)
     if (index == m_current)
         return;
     m_current = index;
+    update(); // name and play time change immediately; the slide itself repaints only the strip
     if (onMove)
         onMove();
     startSlide();
@@ -276,6 +304,9 @@ void Carousel::select(int index)
     m_logoFade.stop();
     m_intro = 0.0;
     m_logoFade.start();
+    m_shineAnim.stop();
+    m_shine = 0.0;
+    m_shineAnim.start();
     if (onSelected)
         onSelected(index);
 }
@@ -315,6 +346,45 @@ QSizeF Carousel::landscapeSize() const
 QSizeF Carousel::logoSize() const
 {
     return QSizeF(width() * 0.34, height() * 0.28);
+}
+
+// Everything that moves during a slide: the cards, their selection ring, the name and
+// play-time lines. Repainting only this band keeps the backdrop behind the logo and the key
+// hints from being redrawn on every frame.
+QRect Carousel::cardStrip() const
+{
+    const int top = int(height() * 0.48) - 8;
+    const int bottom = int(height() * 0.48 + portraitSize().height() + height() * 0.12);
+    return QRect(0, top, width(), bottom - top).intersected(rect());
+}
+
+// Logo band (the logo fade is the only thing animating there)
+QRect Carousel::logoRect() const
+{
+    return QRectF(QPointF(width() * 0.06, height() * 0.14), logoSize())
+        .toAlignedRect().adjusted(-2, -2, 2, 2);
+}
+
+// Key hint bar, rendered once per size instead of on every frame
+const QPixmap &Carousel::keyHints(qreal maxWidth, int textSize)
+{
+    const qreal dpr = devicePixelRatioF();
+    const QSize logical(int(std::ceil(maxWidth)), int(std::ceil(textSize * 3.0)) + 4);
+    const QString key = QString("%1x%2@%3/%4").arg(logical.width()).arg(logical.height())
+                            .arg(dpr).arg(textSize);
+    if (key != m_hintsKey || m_hints.isNull()) {
+        QPixmap pm((QSizeF(logical) * dpr).toSize());
+        pm.setDevicePixelRatio(dpr);
+        pm.fill(Qt::transparent);
+        QPainter q(&pm);
+        q.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+        q.setFont(font());
+        drawKeyHints(q, QPointF(logical.width(), logical.height() - 1), maxWidth, textSize);
+        q.end();
+        m_hints = pm;
+        m_hintsKey = key;
+    }
+    return m_hints;
 }
 
 // Card position
@@ -392,6 +462,7 @@ void Carousel::resizeEvent(QResizeEvent *)
 {
     m_cache.clear();
     m_gray.clear();
+    m_hints = QPixmap();
     preload();
 }
 
@@ -499,6 +570,19 @@ void Carousel::paintEvent(QPaintEvent *)
             p.setPen(QColor(255, 200, 90));
             p.drawText(badge, Qt::AlignCenter, "File moved");
         }
+        if (i == m_current && m_shine > 0.0 && m_shine < 1.0) {
+            // Soft diagonal band of light travelling from the top left to the bottom right
+            const qreal v = 1.0 - (1.0 - m_shine) * (1.0 - m_shine); // ease out
+            const qreal half = 0.16;
+            const qreal centre = -half + (1.0 + 2.0 * half) * v;
+            const QPointF a = r.topLeft();
+            const QPointF d = r.bottomRight() - a;
+            QLinearGradient shine(a + d * (centre - half), a + d * (centre + half));
+            shine.setColorAt(0.0, QColor(255, 255, 255, 0));
+            shine.setColorAt(0.5, QColor(255, 255, 255, 95));
+            shine.setColorAt(1.0, QColor(255, 255, 255, 0));
+            p.fillRect(r, shine);
+        }
         p.restore();
 
         if (i == m_current) {
@@ -527,8 +611,11 @@ void Carousel::paintEvent(QPaintEvent *)
     p.setPen(QColor(180, 195, 212));
     p.drawText(nameLine.translated(0, lineHeight + 2), Qt::AlignLeft | Qt::AlignTop, played);
     p.setFont(font);
-    drawKeyHints(p, QPointF(width() - margin, height() - 20), width() - 2 * margin,
-                 qMax(12, height() / 60));
+    const qreal hintsWidth = width() - 2 * margin;
+    const QPixmap &hints = keyHints(hintsWidth, qMax(12, height() / 60));
+    p.drawPixmap(QPointF(width() - margin - hints.width() / hints.devicePixelRatio(),
+                         height() - 20 - (hints.height() / hints.devicePixelRatio() - 1)),
+                 hints);
 }
 
 // Card under pointer

@@ -28,6 +28,7 @@ private:
     QString m_path;
     quint64 m_token = 0;
     qreal m_mix = 1.0;
+    qreal m_drawnMix = 1.0;
     QTimer m_delay;
     QVariantAnimation m_fade;
 };
@@ -64,6 +65,9 @@ protected:
 
 private:
     QRectF cardRect(int index) const;
+    QRect cardStrip() const;
+    QRect logoRect() const;
+    const QPixmap &keyHints(qreal maxWidth, int textSize);
     int hit(const QPointF &p) const;
     void openMenu(int index, QPoint globalPos);
     QPixmap art(const QString &path, const QSizeF &size, bool crop, int priority = 0);
@@ -76,6 +80,8 @@ private:
 
     QList<QJsonObject> m_games;
     QHash<qint64, QPixmap> m_gray;
+    QPixmap m_hints;
+    QString m_hintsKey;
     QPixmap gray(const QPixmap &pm);
     int m_current = 0;
     qreal m_pos = 0.0;
@@ -85,6 +91,8 @@ private:
     QTimer m_frame;
     QElapsedTimer m_clock;
     QVariantAnimation m_logoFade;
+    QVariantAnimation m_shineAnim;
+    qreal m_shine = 1.0; // 1 = idle
     QCache<QString, QPixmap> m_cache;
     QSet<QString> m_pending;
 };
