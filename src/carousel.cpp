@@ -7,7 +7,9 @@
 #include <QFontMetricsF>
 #include <QImageReader>
 #include <QKeyEvent>
+#include <QConicalGradient>
 #include <QLinearGradient>
+#include <QRegion>
 #include <QMouseEvent>
 #include <QEasingCurve>
 #include <QPainter>
@@ -241,10 +243,102 @@ Carousel::Carousel(QWidget *parent) : QWidget(parent), m_cache(64 * 1024) // KB:
         if (!m_games.isEmpty())
             update(cardRect(m_current).toAlignedRect().adjusted(-6, -6, 6, 6));
     });
+    // Rotating glow around the selected card (runs only while visible and in front)
+    // One quick lap, repeated every 5 s. Between laps nothing runs at all (no timer ticks).
+    m_glow.setDuration(1200);
+    m_glow.setStartValue(0.0);
+    m_glow.setEndValue(360.0);
+    m_glow.setEasingCurve(QEasingCurve::InOutCubic);
+    m_glowTimer.setInterval(5000);
+    connect(&m_glowTimer, &QTimer::timeout, this, [this] { m_glow.start(); });
+    connect(&m_glow, &QVariantAnimation::finished, this, [this] { updateRing(); });
+    connect(&m_glow, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_glowAngle = v.toReal();
+        // Safety net: never keep ticking while hidden, minimized or in the background
+        if (!isVisible() || window()->isMinimized() || !window()->isActiveWindow()) {
+            m_glowTimer.stop();
+            m_glow.stop();
+            updateRing();
+            return;
+        }
+        if (m_games.isEmpty())
+            return;
+        // ~30 updates a second is plenty for a slow glow
+        const qint64 now = m_glowClock.elapsed();
+        if (now - m_lastGlowMs < 30)
+            return;
+        m_lastGlowMs = now;
+
+        updateRing();
+    });
     connect(&m_shineAnim, &QVariantAnimation::finished, this, [this] {
         m_shine = 1.0;
         update(cardStrip());
     });
+}
+
+// Glow runs only while the home screen is visible and its window is in front
+void Carousel::updateGlow()
+{
+    const bool wanted = isVisible() && !window()->isMinimized() && window()->isActiveWindow();
+    if (wanted && !m_glowTimer.isActive()) {
+        m_glowClock.start();
+        m_lastGlowMs = 0;
+        m_glow.start(); // first lap straight away
+        m_glowTimer.start();
+    } else if (!wanted && m_glowTimer.isActive()) {
+        m_glowTimer.stop();
+        m_glow.stop();
+        updateRing();
+    }
+}
+
+// Repaint only the band around the selected card, not the card inside it
+void Carousel::updateRing()
+{
+    if (m_games.isEmpty())
+        return;
+    const QRect card = cardRect(m_current).toAlignedRect();
+    update(QRegion(card.adjusted(-16, -16, 16, 16)) - QRegion(card.adjusted(3, 3, -3, -3)));
+}
+
+// Activation events reach the top-level window, not its children, so watch the window itself
+void Carousel::showEvent(QShowEvent *)
+{
+    if (window() != m_watched) {
+        if (m_watched)
+            m_watched->removeEventFilter(this);
+        m_watched = window();
+        m_watched->installEventFilter(this);
+    }
+    updateGlow();
+}
+
+bool Carousel::eventFilter(QObject *watched, QEvent *e)
+{
+    if (watched == m_watched) {
+        switch (e->type()) {
+        case QEvent::WindowActivate:
+        case QEvent::WindowDeactivate:
+        case QEvent::WindowStateChange:
+        case QEvent::Show:
+        case QEvent::Hide:
+            // Let the window finish handling the event first, then look at its state
+            QTimer::singleShot(0, this, [this] { updateGlow(); });
+            break;
+        default:
+            break;
+        }
+    }
+    return QWidget::eventFilter(watched, e);
+}
+void Carousel::hideEvent(QHideEvent *) { updateGlow(); }
+
+void Carousel::changeEvent(QEvent *e)
+{
+    QWidget::changeEvent(e);
+    if (e->type() == QEvent::ActivationChange || e->type() == QEvent::WindowStateChange)
+        updateGlow();
 }
 
 // Slide start: restart the timed move from wherever the row currently is
@@ -307,6 +401,12 @@ void Carousel::select(int index)
     m_shineAnim.stop();
     m_shine = 0.0;
     m_shineAnim.start();
+    // Border lap right away on a new selection; the 5 s cycle restarts from here
+    if (m_glowTimer.isActive()) {
+        m_glow.stop();
+        m_glow.start();
+        m_glowTimer.start();
+    }
     if (onSelected)
         onSelected(index);
 }
@@ -584,15 +684,37 @@ void Carousel::paintEvent(QPaintEvent *)
             p.fillRect(r, shine);
         }
         p.restore();
-
-        if (i == m_current) {
-            p.setPen(QPen(Qt::white, 3));
-            p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(r.adjusted(-3, -3, 3, 3), 10, 10);
-        }
     }
 
+    // Selection ring, drawn after all cards so neighbours never cover its glow: a white
+    // base ring with a bright arc travelling round it. The arc spans two heights plus one
+    // width of the border, fading out behind its head.
     const QRectF sel = cardRect(m_current);
+    {
+        const QRectF ring = sel.adjusted(-3, -3, 3, 3);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(Qt::white, 3));
+        p.drawRoundedRect(ring, 10, 10);
+
+        const qreal tail = qBound(0.1, (2.0 * ring.height() + ring.width())
+                                           / (2.0 * ring.height() + 2.0 * ring.width()), 0.95);
+        auto arc = [&](int peak) {
+            QConicalGradient g(ring.center(), -m_glowAngle); // clockwise as the angle grows
+            g.setColorAt(0.0, QColor(110, 200, 255, peak));
+            g.setColorAt(tail * 0.4, QColor(40, 160, 255, peak * 6 / 10));
+            g.setColorAt(tail, QColor(26, 159, 255, 0));
+            g.setColorAt(1.0, QColor(26, 159, 255, 0));
+            return g;
+        };
+        const struct { qreal width; int peak; } layers[] = {{16, 40}, {9, 90}, {3, 255}};
+        // The arc is only there during a lap; the rest of the time just the plain ring shows
+        for (const auto &layer : layers) {
+            if (m_glow.state() != QAbstractAnimation::Running)
+                break;
+            p.setPen(QPen(QBrush(arc(layer.peak)), layer.width, Qt::SolidLine, Qt::FlatCap));
+            p.drawRoundedRect(ring, 10, 10);
+        }
+    }
     p.setPen(Qt::white);
     const qreal lineHeight = QFontMetricsF(font).height();
     const QRectF nameLine(margin, sel.bottom() + 10, width() - 2 * margin, lineHeight);

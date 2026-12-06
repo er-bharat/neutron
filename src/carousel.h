@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
+#include <QPointer>
 #include <QPixmap>
 #include <QSet>
 #include <QTimer>
@@ -62,9 +63,15 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *) override;
     void wheelEvent(QWheelEvent *) override;
     void resizeEvent(QResizeEvent *) override;
+    void showEvent(QShowEvent *) override;
+    void hideEvent(QHideEvent *) override;
+    void changeEvent(QEvent *) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     QRectF cardRect(int index) const;
+    void updateGlow();
+    void updateRing();
     QRect cardStrip() const;
     QRect logoRect() const;
     const QPixmap &keyHints(qreal maxWidth, int textSize);
@@ -93,6 +100,12 @@ private:
     QVariantAnimation m_logoFade;
     QVariantAnimation m_shineAnim;
     qreal m_shine = 1.0; // 1 = idle
+    QVariantAnimation m_glow;
+    QTimer m_glowTimer;
+    QPointer<QWidget> m_watched;
+    qreal m_glowAngle = 0.0;
+    QElapsedTimer m_glowClock;
+    qint64 m_lastGlowMs = 0;
     QCache<QString, QPixmap> m_cache;
     QSet<QString> m_pending;
 };
