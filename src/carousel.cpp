@@ -70,8 +70,7 @@ QImage renderBackdrop(const QString &path, const QSize &size)
 void drawKeyHints(QPainter &p, const QPointF &bottomRight, qreal maxWidth, int textSize)
 {
     static const QList<QPair<QString, QString>> hints = {
-        {"Enter", "Play"}, {"Menu", "Options"}, {"/", "Search"}, {"O", "Sort"}, {"Q E", "Category"}, {"A", "Add"},
-        {"S", "Settings"}, {"F11", "Window"}, {"Ctrl+Q", "Quit"}};
+        {"Arrows", "Move"}, {"Enter", "Select"}, {"Space", "Options"}, {"Esc", "Back"}};
 
     p.save();
     QFont keyFont = p.font();
@@ -756,36 +755,30 @@ void Carousel::openMenu(int index, QPoint globalPos)
         onMenu(index, globalPos);
 }
 
-// Home screen keys
+// Home screen keys: arrows, Enter (Esc is handled by the window)
 void Carousel::keyPressEvent(QKeyEvent *e)
 {
-    const bool menuKey = e->key() == Qt::Key_Menu
-        || (e->key() == Qt::Key_F10 && (e->modifiers() & Qt::ShiftModifier));
-    if (menuKey) {
-        if (!m_games.isEmpty())
-            openMenu(m_current, mapToGlobal(cardRect(m_current).center().toPoint()));
+    const int key = e->key();
+    const bool enter = key == Qt::Key_Return || key == Qt::Key_Enter;
+    const bool arrow = key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up
+        || key == Qt::Key_Down;
+    const bool space = key == Qt::Key_Space;
+    if ((arrow || ((enter || space) && !e->isAutoRepeat())) && onNavKey
+        && onNavKey(enter ? Qt::Key_Return : key))
         return;
-    }
-    switch (e->key()) {
-    case Qt::Key_PageUp:
-    case Qt::Key_Q: if (onCategory) onCategory(-1); break;
-    case Qt::Key_PageDown:
-    case Qt::Key_E: if (onCategory) onCategory(1); break;
-    case Qt::Key_Up: if (onSystem) onSystem(-1); break;
-    case Qt::Key_Down: if (onSystem) onSystem(1); break;
+    switch (key) {
     case Qt::Key_Left: select(m_current - 1); break;
     case Qt::Key_Right: select(m_current + 1); break;
-    case Qt::Key_Home: select(0); break;
-    case Qt::Key_End: select(int(m_games.size()) - 1); break;
     case Qt::Key_Return:
     case Qt::Key_Enter:
         if (!m_games.isEmpty() && !e->isAutoRepeat() && onActivated)
             onActivated(m_current);
         break;
-    case Qt::Key_A: if (onAdd) onAdd(); break;
-    case Qt::Key_S: if (onSettings) onSettings(); break;
-    case Qt::Key_O: if (onSort) onSort(); break;
-    case Qt::Key_Slash: if (onSearch) onSearch(); break;
+    case Qt::Key_Space:
+        // Options menu of the selected game
+        if (!m_games.isEmpty() && !e->isAutoRepeat())
+            openMenu(m_current, mapToGlobal(cardRect(m_current).center().toPoint()));
+        break;
     default: QWidget::keyPressEvent(e);
     }
 }

@@ -3,10 +3,11 @@
 
 #include <functional>
 
-// Logical controller buttons (Xbox layout names; PlayStation/Switch pads map the same way)
-enum class PadButton { Up, Down, Left, Right, A, B, X, Y, LB, RB, LT, RT, Start, Back };
+// Logical controller buttons (Xbox layout names; PlayStation/Switch pads map the same way):
+// d-pad or left stick to move, A to select, B to go back, Select (Back) for the game options menu
+enum class PadButton { Up, Down, Left, Right, A, B, Select };
 
-// Game controller input through SDL2 (hotplug, d-pad, left stick, face buttons, bumpers, triggers).
+// Game controller input through SDL2 (hotplug, d-pad, left stick, A and B).
 // Built without SDL2 it does nothing. Direction buttons repeat while held.
 class Gamepad : public QObject {
 public:

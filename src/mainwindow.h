@@ -64,13 +64,15 @@ private:
     void stopTracking();
     void sortVisible();
     void buildTabs();
-    void stepCategory(int step);
-    void stepSystem(int step);
     void padPressed(PadButton button);
     void padHome(PadButton button);
     void padPage(PadButton button);
     void padDialog(QWidget *dialog, PadButton button);
-    void setToolFocus(bool on);
+    QList<QPushButton *> navButtons(int row) const;
+    void applyNavFocus();
+    void moveNavRow(int direction);
+    bool navKey(int key);
+    void escapePressed();
     void persist();
     bool updateMissing();
     int removeMissing();
@@ -104,8 +106,9 @@ private:
     QHBoxLayout *m_systemBar;
     QPushButton *m_sortButton;
     QList<QPushButton *> m_toolButtons;
-    int m_toolIndex = 0;
-    bool m_toolFocus = false;
+    int m_toolIndex = 0;  // remembered toolbar position
+    int m_navRow = -1;    // -1 carousel, 0 toolbar, 1 category tabs, 2 console tabs
+    int m_navIndex = 0;
     Gamepad *m_pad = nullptr;
     Sounds *m_sounds = nullptr;
     StartupVideo *m_startup = nullptr;

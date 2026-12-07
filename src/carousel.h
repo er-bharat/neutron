@@ -48,12 +48,8 @@ public:
     std::function<void()> onMove;
     std::function<void(int)> onActivated;
     std::function<void(int, QPoint)> onMenu;
-    std::function<void()> onAdd;
-    std::function<void()> onSettings;
-    std::function<void()> onSearch;
-    std::function<void()> onSort;
-    std::function<void(int)> onCategory;
-    std::function<void(int)> onSystem;
+    // Arrow, Enter keys offered first to the window (toolbar and tab rows); true = handled
+    std::function<bool(int)> onNavKey;
     QString emptyText;
 
 protected:

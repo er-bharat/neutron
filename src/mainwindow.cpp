@@ -157,7 +157,8 @@ void fillTabs(QHBoxLayout *bar, const QStringList &ids, const QString &current,
             "QPushButton { background: rgba(14,20,27,160); border: 2px solid transparent;"
             " border-radius: 17px; padding: 5px 18px; }"
             "QPushButton:hover { border-color: #66c0ff; }"
-            "QPushButton:checked { background: #1a9fff; color: white; }");
+            "QPushButton:checked { background: #1a9fff; color: white; }"
+            "QPushButton[pad=\"true\"] { border-color: #ffffff; background: #1478c4; }");
         QObject::connect(tab, &QPushButton::clicked, bar->parentWidget(),
                          [choose, id] { choose(id); });
         bar->addWidget(tab);
@@ -201,10 +202,10 @@ MainWindow::MainWindow()
     m_status = new QLabel;
     auto *clock = new QLabel(QTime::currentTime().toString("HH:mm"));
     clock->setStyleSheet("font-weight: bold;");
-    auto *search = iconButton(Glyph::Search, "Search (/ or Ctrl+F)");
-    auto *add = iconButton(Glyph::Add, "Add games (A)");
-    auto *settings = iconButton(Glyph::Settings, "Settings (S)");
-    auto *quit = iconButton(Glyph::Power, "Power (Ctrl+Q)");
+    auto *search = iconButton(Glyph::Search, "Search");
+    auto *add = iconButton(Glyph::Add, "Add games");
+    auto *settings = iconButton(Glyph::Settings, "Settings");
+    auto *quit = iconButton(Glyph::Power, "Power");
     bar->addWidget(m_status, 1);
     bar->setSpacing(14);
     m_search = new QLineEdit;
@@ -218,7 +219,7 @@ MainWindow::MainWindow()
     m_search->installEventFilter(this);
     bar->addWidget(m_search);
     bar->addWidget(search);
-    m_sortButton = iconButton(Glyph::Sort, "Sort (O)");
+    m_sortButton = iconButton(Glyph::Sort, "Sort");
     bar->addWidget(m_sortButton);
     connect(m_sortButton, &QPushButton::clicked, this, [this] { openSortMenu(); });
     for (QPushButton *b : {add, settings, quit})
@@ -257,17 +258,11 @@ MainWindow::MainWindow()
     connect(searchDelay, &QTimer::timeout, this, [this] { refresh(selectedIndex()); });
     connect(m_search, &QLineEdit::textChanged, searchDelay, qOverload<>(&QTimer::start));
     connect(m_search, &QLineEdit::returnPressed, this, [this] { m_carousel->setFocus(); });
-    m_carousel->onSearch = [this] { openSearch(); };
-    m_carousel->onSort = [this] { openSortMenu(); };
-    m_carousel->onCategory = [this](int step) { stepCategory(step); };
-    m_carousel->onSystem = [this](int step) { stepSystem(step); };
+    m_carousel->onNavKey = [this](int key) { return navKey(key); };
 
-    auto *find = new QShortcut(QKeySequence::Find, m_home);
-    find->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(find, &QShortcut::activated, this, [this] { openSearch(); });
     auto *esc = new QShortcut(QKeySequence(Qt::Key_Escape), m_home);
     esc->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(esc, &QShortcut::activated, this, [this] { closeSearch(); });
+    connect(esc, &QShortcut::activated, this, [this] { escapePressed(); });
 
     // The clock only changes once a minute, so wake up exactly then
     auto *timer = new QTimer(this);
@@ -310,20 +305,12 @@ MainWindow::MainWindow()
     m_pad->onPressed = [this](PadButton button) {
         QTimer::singleShot(0, this, [this, button] { padPressed(button); });
     };
-    m_carousel->onAdd = [this] { addGames(); };
-    m_carousel->onSettings = [this] { openSettings(); };
     m_carousel->onActivated = [this](int i) { play(m_visible.at(i)); };
     m_carousel->onMenu = [this](int i, QPoint p) { showMenu(m_visible.at(i), p); };
     m_carousel->onSelected = [this](int i) {
         m_backdrop->setImage(
             i < 0 ? QString() : m_store.games.at(m_visible.at(i)).value("hero").toString());
     };
-
-    auto *f11 = new QShortcut(QKeySequence(Qt::Key_F11), this);
-    connect(f11, &QShortcut::activated, this,
-            [this] { isFullScreen() ? showNormal() : showFullScreen(); });
-    auto *ctrlQ = new QShortcut(QKeySequence("Ctrl+Q"), this);
-    connect(ctrlQ, &QShortcut::activated, this, [this, quit] { openPowerMenu(quit); });
 
     m_overlay = new LaunchOverlay(m_backdrop);
     m_overlay->onClosed = [this] { m_carousel->setFocus(); };
@@ -442,27 +429,7 @@ void MainWindow::buildTabs()
         m_system = id;
         refresh(-1);
     });
-}
-
-// Category switching
-void MainWindow::stepCategory(int step)
-{
-    const int n = int(m_categories.size());
-    if (n < 2)
-        return;
-    m_category = m_categories.at((int(m_categories.indexOf(m_category)) + step + n) % n);
-    m_system.clear();
-    refresh(-1);
-}
-
-// Console switching
-void MainWindow::stepSystem(int step)
-{
-    const int n = int(m_systems.size());
-    if (n < 2)
-        return;
-    m_system = m_systems.at((int(m_systems.indexOf(m_system)) + step + n) % n);
-    refresh(-1);
+    applyNavFocus(); // the tab buttons were just recreated
 }
 
 // Sorting
@@ -714,8 +681,6 @@ int padKey(PadButton b)
     case PadButton::Right: return Qt::Key_Right;
     case PadButton::A: return Qt::Key_Return;
     case PadButton::B: return Qt::Key_Escape;
-    case PadButton::LB: return Qt::Key_PageUp;
-    case PadButton::RB: return Qt::Key_PageDown;
     default: return 0;
     }
 }
@@ -784,8 +749,6 @@ void MainWindow::padDialog(QWidget *dialog, PadButton b)
     case PadButton::Up: sendKey(target, box ? Qt::Key_Backtab : padKey(b)); break;
     case PadButton::Right:
     case PadButton::Down: sendKey(target, box ? Qt::Key_Tab : padKey(b)); break;
-    case PadButton::LB: sendKey(target, Qt::Key_Backtab); break;
-    case PadButton::RB: sendKey(target, Qt::Key_Tab); break;
     default: break;
     }
 }
@@ -803,69 +766,151 @@ void MainWindow::padPage(PadButton b)
     sendKey(target ? target : m_stack->currentWidget(), padKey(b));
 }
 
-// Toolbar highlight
-void MainWindow::setToolFocus(bool on)
+// Rows reachable with the arrow keys above the carousel: the toolbar, then the category and
+// console tabs. Keyboard and controller share this code.
+QList<QPushButton *> MainWindow::navButtons(int row) const
 {
-    m_toolFocus = on;
-    for (int i = 0; i < m_toolButtons.size(); ++i) {
-        QPushButton *button = m_toolButtons.at(i);
-        button->setProperty("pad", on && i == m_toolIndex);
-        button->style()->unpolish(button);
-        button->style()->polish(button);
-        button->update();
+    if (row == 0)
+        return m_toolButtons;
+    QHBoxLayout *bar = row == 1 ? m_categoryBar : m_systemBar;
+    QList<QPushButton *> out;
+    for (int i = 0; i < bar->count(); ++i)
+        if (auto *button = qobject_cast<QPushButton *>(bar->itemAt(i)->widget()))
+            out << button;
+    return out;
+}
+
+// Highlight the focused toolbar button or tab (none while the carousel has focus)
+void MainWindow::applyNavFocus()
+{
+    if (m_navRow >= 0) {
+        const int count = int(navButtons(m_navRow).size());
+        if (count == 0)
+            m_navRow = -1;
+        else
+            m_navIndex = qBound(0, m_navIndex, count - 1);
     }
+    for (int row = 0; row < 3; ++row) {
+        const QList<QPushButton *> buttons = navButtons(row);
+        for (int i = 0; i < buttons.size(); ++i) {
+            QPushButton *button = buttons.at(i);
+            const bool on = row == m_navRow && i == m_navIndex;
+            if (button->property("pad").toBool() == on)
+                continue;
+            button->setProperty("pad", on);
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+            button->update();
+        }
+    }
+}
+
+// Up / Down between toolbar, tab rows and carousel
+void MainWindow::moveNavRow(int direction)
+{
+    QList<int> rows{0};
+    for (int row : {1, 2})
+        if (navButtons(row).size() >= 2)
+            rows << row;
+    int pos = m_navRow < 0 ? int(rows.size()) : int(rows.indexOf(m_navRow));
+    if (pos < 0)
+        pos = int(rows.size());
+    if (m_navRow == 0)
+        m_toolIndex = m_navIndex;
+    pos = qBound(0, pos + direction, int(rows.size()));
+    if (pos == rows.size()) {
+        m_navRow = -1;
+    } else {
+        m_navRow = rows.at(pos);
+        m_navIndex = 0;
+        const QList<QPushButton *> buttons = navButtons(m_navRow);
+        if (m_navRow == 0)
+            m_navIndex = m_toolIndex;
+        else
+            for (int i = 0; i < buttons.size(); ++i)
+                if (buttons.at(i)->isChecked())
+                    m_navIndex = i;
+    }
+    applyNavFocus();
+}
+
+// Arrow and Enter keys on the home screen; false lets the carousel use the key
+bool MainWindow::navKey(int key)
+{
+    switch (key) {
+    case Qt::Key_Up: moveNavRow(-1); return true;
+    case Qt::Key_Down: moveNavRow(1); return true;
+    default: break;
+    }
+    if (key == Qt::Key_Space) // game options only apply while the carousel has focus
+        return m_navRow >= 0;
+    if (m_navRow < 0)
+        return false;
+    const QList<QPushButton *> buttons = navButtons(m_navRow);
+    if (buttons.isEmpty()) {
+        m_navRow = -1;
+        return false;
+    }
+    switch (key) {
+    case Qt::Key_Left:
+        m_navIndex = qMax(0, m_navIndex - 1);
+        applyNavFocus();
+        return true;
+    case Qt::Key_Right:
+        m_navIndex = qMin(int(buttons.size()) - 1, m_navIndex + 1);
+        applyNavFocus();
+        return true;
+    case Qt::Key_Return: {
+        QPushButton *button = buttons.at(qBound(0, m_navIndex, int(buttons.size()) - 1));
+        if (m_navRow == 0) {
+            // Toolbar actions open menus and pages: hand focus back first
+            m_toolIndex = m_navIndex;
+            m_navRow = -1;
+            applyNavFocus();
+            button->click();
+        } else {
+            // Tabs stay focused so several can be tried; the click rebuilds the tab rows
+            const int row = m_navRow;
+            button->click();
+            const QList<QPushButton *> now = navButtons(row);
+            for (int i = 0; i < now.size(); ++i)
+                if (now.at(i)->isChecked())
+                    m_navIndex = i;
+            applyNavFocus();
+        }
+        return true;
+    }
+    default: return false;
+    }
+}
+
+// Esc / B: leave the toolbar or tab row, otherwise close the search box
+void MainWindow::escapePressed()
+{
+    if (m_navRow >= 0) {
+        m_navRow = -1;
+        applyNavFocus();
+        return;
+    }
+    closeSearch();
 }
 
 // Home screen
 void MainWindow::padHome(PadButton b)
 {
     // Moving along the carousel plays its own sound; every other press ticks here
-    const bool navigation = b != PadButton::Start && b != PadButton::Back;
-    if (navigation && (m_toolFocus || (b != PadButton::Left && b != PadButton::Right)))
+    if (m_navRow >= 0 || (b != PadButton::Left && b != PadButton::Right))
         m_sounds->play(Sounds::Click);
 
-    // Bumpers switch categories, triggers switch consoles
+    // Same paths as the keyboard
     switch (b) {
-    case PadButton::LB: stepCategory(-1); return;
-    case PadButton::RB: stepCategory(1); return;
-    case PadButton::LT: stepSystem(-1); return;
-    case PadButton::RT: stepSystem(1); return;
-    default: break;
-    }
-
-    if (m_toolFocus) {
-        switch (b) {
-        case PadButton::Left:
-            m_toolIndex = qMax(0, m_toolIndex - 1);
-            setToolFocus(true);
-            break;
-        case PadButton::Right:
-            m_toolIndex = qMin(int(m_toolButtons.size()) - 1, m_toolIndex + 1);
-            setToolFocus(true);
-            break;
-        case PadButton::A: {
-            QPushButton *button = m_toolButtons.at(m_toolIndex);
-            setToolFocus(false);
-            button->click();
-            break;
-        }
-        case PadButton::Down:
-        case PadButton::B:
-        case PadButton::Y: setToolFocus(false); break;
-        default: break;
-        }
-        return;
-    }
-
-    switch (b) {
+    case PadButton::Up: sendKey(m_carousel, Qt::Key_Up); break;
+    case PadButton::Down: sendKey(m_carousel, Qt::Key_Down); break;
     case PadButton::Left: sendKey(m_carousel, Qt::Key_Left); break;
     case PadButton::Right: sendKey(m_carousel, Qt::Key_Right); break;
     case PadButton::A: sendKey(m_carousel, Qt::Key_Return); break;
-    case PadButton::X: sendKey(m_carousel, Qt::Key_Menu); break;
-    case PadButton::Up:
-    case PadButton::Y: setToolFocus(true); break;
-    case PadButton::B: closeSearch(); break;
-    default: break;
+    case PadButton::B: escapePressed(); break;
+    case PadButton::Select: sendKey(m_carousel, Qt::Key_Space); break;
     }
 }
 

@@ -37,8 +37,6 @@ struct Gamepad::Impl {
     QElapsedTimer sinceFire;
     qint16 axisX = 0;
     qint16 axisY = 0;
-    bool leftTrigger = false;
-    bool rightTrigger = false;
     bool ready = false;
 
     void open(int index)
@@ -64,7 +62,6 @@ struct Gamepad::Impl {
                 b = false;
             axisX = axisY = 0;
             stickDir = heldDir = -1;
-            leftTrigger = rightTrigger = false;
         }
     }
 };
@@ -144,12 +141,7 @@ void Gamepad::poll()
                 switch (ev.cbutton.button) {
                 case SDL_CONTROLLER_BUTTON_A: fire(PadButton::A); break;
                 case SDL_CONTROLLER_BUTTON_B: fire(PadButton::B); break;
-                case SDL_CONTROLLER_BUTTON_X: fire(PadButton::X); break;
-                case SDL_CONTROLLER_BUTTON_Y: fire(PadButton::Y); break;
-                case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: fire(PadButton::LB); break;
-                case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: fire(PadButton::RB); break;
-                case SDL_CONTROLLER_BUTTON_START: fire(PadButton::Start); break;
-                case SDL_CONTROLLER_BUTTON_BACK: fire(PadButton::Back); break;
+                case SDL_CONTROLLER_BUTTON_BACK: fire(PadButton::Select); break;
                 default: break;
                 }
             }
@@ -174,22 +166,6 @@ void Gamepad::poll()
                 updateDirection();
                 break;
             }
-            case SDL_CONTROLLER_AXIS_TRIGGERLEFT:
-                if (value > 16000 && !d->leftTrigger) {
-                    d->leftTrigger = true;
-                    fire(PadButton::LT);
-                } else if (value < 8000) {
-                    d->leftTrigger = false;
-                }
-                break;
-            case SDL_CONTROLLER_AXIS_TRIGGERRIGHT:
-                if (value > 16000 && !d->rightTrigger) {
-                    d->rightTrigger = true;
-                    fire(PadButton::RT);
-                } else if (value < 8000) {
-                    d->rightTrigger = false;
-                }
-                break;
             default: break;
             }
             break;
