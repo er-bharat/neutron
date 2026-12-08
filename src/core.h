@@ -62,8 +62,28 @@ QString romPath(const QJsonObject &game);
 QString of(const QJsonObject &game);
 }
 
+// One Proton / umu / Wine setting that the interface offers instead of a hand-written export.
+// Toggle: env holds NAME=value pairs set when it is on. Text: env holds variable names that
+// receive the typed value. Choice: each choice carries its own NAME=value pairs.
+struct ProtonOption {
+    enum Kind { Toggle, Text, Choice };
+    struct ChoiceItem {
+        QString label;
+        QString value;
+        QStringList env;
+    };
+    Kind kind;
+    QString key;
+    QString label;
+    QString group;
+    QString hint;
+    QStringList env;
+    QList<ChoiceItem> choices;
+};
+
 // Game launching
 namespace Launcher {
+const QList<ProtonOption> &protonOptions();
 QString type(const QJsonObject &game);
 // The game's file or folder was moved or deleted
 bool missingFile(const QJsonObject &game);

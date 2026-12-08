@@ -29,6 +29,10 @@
 QString Launcher::expandHome(QString path)
 {
     path = path.trimmed();
+    // A path pasted with its quotes ("/games/My Game/game.exe") is still just the path
+    if (path.size() >= 2 && (path.front() == '"' || path.front() == '\'')
+        && path.back() == path.front())
+        path = path.mid(1, path.size() - 2).trimmed();
     if (path == "~" || path.startsWith("~/"))
         path.replace(0, 1, QDir::homePath());
     return path;
@@ -833,6 +837,108 @@ bool Launcher::missingFile(const QJsonObject &g)
 }
 
 // Launch command and environment
+// Proton, umu, Wine, DXVK, vkd3d and driver options shown in the interface
+const QList<ProtonOption> &Launcher::protonOptions()
+{
+    static const QList<ProtonOption> list = [] {
+        using K = ProtonOption;
+        QList<ProtonOption> o;
+        auto toggle = [&](const char *group, const char *key, const char *label,
+                          const QStringList &env) {
+            o.append(K{K::Toggle, key, label, group, {}, env, {}});
+        };
+        auto text = [&](const char *group, const char *key, const char *label, const char *var,
+                        const char *hint = "") {
+            o.append(K{K::Text, key, label, group, hint, {var}, {}});
+        };
+        auto choice = [&](const char *group, const char *key, const char *label,
+                          const QList<K::ChoiceItem> &choices) {
+            o.append(K{K::Choice, key, label, group, {}, {}, choices});
+        };
+
+        // umu
+        const char *runtime = "Runtime";
+        toggle(runtime, "noRuntimeUpdate", "No runtime updates", {"UMU_RUNTIME_UPDATE=0"});
+        toggle(runtime, "noFixes", "Disable protonfixes", {"PROTONFIXES_DISABLE=1"});
+        toggle(runtime, "umuLog", "umu debug log", {"UMU_LOG=1"});
+        text(runtime, "umuHttpTimeout", "Download timeout (seconds)", "UMU_HTTP_TIMEOUT", "5");
+        text(runtime, "umuHttpRetries", "Download retries", "UMU_HTTP_RETRIES", "3");
+        text(runtime, "hostLocale", "Game locale", "HOST_LC_ALL", "en_US.UTF-8");
+
+        // Compatibility and synchronisation
+        const char *compat = "Compatibility";
+        toggle(compat, "noFsync", "Disable fsync", {"PROTON_NO_FSYNC=1"});
+        toggle(compat, "noEsync", "Disable esync", {"PROTON_NO_ESYNC=1"});
+        toggle(compat, "noNtsync", "Disable ntsync", {"PROTON_NO_NTSYNC=1"});
+        toggle(compat, "forceLgAdd", "Force large address aware", {"PROTON_FORCE_LARGE_ADDRESS_AWARE=1"});
+        toggle(compat, "heapDelayFree", "Delay freeing memory", {"PROTON_HEAP_DELAY_FREE=1"});
+        toggle(compat, "noWriteWatch", "Disable write watch (unsafe)", {"PROTON_NO_WRITE_WATCH=1"});
+        toggle(compat, "gameDrive", "S: drive for the game's library", {"PROTON_SET_GAME_DRIVE=1"});
+        toggle(compat, "oldGlString", "Short OpenGL extension string", {"PROTON_OLD_GL_STRING=1"});
+        toggle(compat, "noSteamFfmpeg", "Ignore Steam's ffmpeg", {"PROTON_NO_STEAM_FFMPEG=1"});
+        toggle(compat, "noMfDxgi", "Video playback workaround", {"WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER=1"});
+        toggle(compat, "kwinHacks", "KDE window hacks", {"WINE_USE_KWIN_HACKS=1"});
+        text(compat, "dllOverrides", "DLL overrides", "WINEDLLOVERRIDES", "dinput8=n,b");
+
+        // Graphics
+        const char *graphics = "Graphics";
+        toggle(graphics, "wined3d", "Use WineD3D instead of DXVK", {"PROTON_USE_WINED3D=1"});
+        toggle(graphics, "noD3d11", "Disable Direct3D 11", {"PROTON_NO_D3D11=1"});
+        toggle(graphics, "noD3d10", "Disable Direct3D 10", {"PROTON_NO_D3D10=1"});
+        toggle(graphics, "dxvkD3d8", "DXVK for Direct3D 8", {"PROTON_DXVK_D3D8=1"});
+        toggle(graphics, "dxvkAsync", "DXVK async shaders", {"DXVK_ASYNC=1"});
+        toggle(graphics, "vkd3dFl12", "Force Direct3D 12 feature level 12", {"VKD3D_FEATURE_LEVEL=12_0"});
+        toggle(graphics, "noOpwr", "Disable Vulkan other-process rendering", {"WINE_DISABLE_VULKAN_OPWR=1"});
+        toggle(graphics, "integerScaling", "Integer scaling", {"WINE_FULLSCREEN_INTEGER_SCALING=1"});
+        toggle(graphics, "fsr", "Fullscreen FSR", {"WINE_FULLSCREEN_FSR=1"});
+        choice(graphics, "fsrStrength", "FSR sharpness",
+               {{"Default", "", {}}, {"0 (sharpest)", "0", {"WINE_FULLSCREEN_FSR_STRENGTH=0"}},
+                {"1", "1", {"WINE_FULLSCREEN_FSR_STRENGTH=1"}},
+                {"2", "2", {"WINE_FULLSCREEN_FSR_STRENGTH=2"}},
+                {"3", "3", {"WINE_FULLSCREEN_FSR_STRENGTH=3"}},
+                {"4", "4", {"WINE_FULLSCREEN_FSR_STRENGTH=4"}},
+                {"5 (softest)", "5", {"WINE_FULLSCREEN_FSR_STRENGTH=5"}}});
+        toggle(graphics, "wayland", "Proton native Wayland", {"PROTON_ENABLE_WAYLAND=1"});
+        toggle(graphics, "hdr", "HDR", {"PROTON_ENABLE_HDR=1", "ENABLE_HDR_WSI=1", "DXVK_HDR=1"});
+        toggle(graphics, "fnaD3d11", "FNA games use Direct3D 11", {"FNA3D_FORCE_DRIVER=D3D11"});
+        toggle(graphics, "hideNvGpu", "Report NVIDIA GPU as AMD", {"PROTON_HIDE_NVIDIA_GPU=1"});
+        toggle(graphics, "enableNvapi", "Enable NVAPI", {"PROTON_ENABLE_NVAPI=1"});
+        toggle(graphics, "disableNvapi", "Disable NVAPI", {"PROTON_DISABLE_NVAPI=1"});
+        toggle(graphics, "mesaGlthread", "Mesa threaded OpenGL", {"MESA_GLTHREAD=true"});
+        toggle(graphics, "nvThreaded", "NVIDIA threaded OpenGL", {"__GL_THREADED_OPTIMIZATIONS=1"});
+        choice(graphics, "gpu", "Graphics card",
+               {{"Default", "", {}}, {"Secondary GPU (AMD, Intel)", "dri", {"DRI_PRIME=1"}},
+                {"NVIDIA GPU", "nvidia",
+                 {"__NV_PRIME_RENDER_OFFLOAD=1", "__VK_LAYER_NV_optimus=NVIDIA_only",
+                  "__GLX_VENDOR_LIBRARY_NAME=nvidia"}}});
+        text(graphics, "dxvkHud", "DXVK overlay", "DXVK_HUD", "fps,frametimes");
+        text(graphics, "dxvkFrameRate", "DXVK frame limit", "DXVK_FRAME_RATE", "60");
+        text(graphics, "vkd3dConfig", "vkd3d options", "VKD3D_CONFIG", "force_bindless_texel_buffer");
+
+        // Input and audio
+        const char *input = "Input and audio";
+        choice(input, "xalia", "Xalia gamepad interface",
+               {{"Default", "", {}}, {"On", "on", {"PROTON_USE_XALIA=1"}},
+                {"Off", "off", {"PROTON_USE_XALIA=0"}}});
+        toggle(input, "noXim", "Disable XIM input", {"PROTON_NO_XIM=1"});
+        text(input, "pulseLatency", "Audio latency (ms)", "PULSE_LATENCY_MSEC", "60");
+
+        // Debugging
+        const char *debug = "Debug";
+        toggle(debug, "protonLog", "Proton log", {"PROTON_LOG=1"});
+        text(debug, "protonLogDir", "Log folder", "PROTON_LOG_DIR");
+        choice(debug, "wineDebug", "Wine messages",
+               {{"Default", "", {}}, {"None", "none", {"WINEDEBUG=-all"}},
+                {"Hide fixme", "fixme", {"WINEDEBUG=fixme-all"}},
+                {"Errors only", "err", {"WINEDEBUG=-all,err+all"}}});
+        toggle(debug, "dumpDebug", "Write debug scripts", {"PROTON_DUMP_DEBUG_COMMANDS=1"});
+        text(debug, "crashReportDir", "Crash report folder", "PROTON_CRASH_REPORT_DIR");
+        toggle(debug, "waitAttach", "Wait for a debugger", {"PROTON_WAIT_ATTACH=1"});
+        return o;
+    }();
+    return list;
+}
+
 LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
 {
     LaunchSpec spec;
@@ -879,18 +985,35 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
         if (!verb.isEmpty())
             env.insert("PROTON_VERB", verb);
 
-        auto setIf = [&](const char *key, const char *var, const char *value) {
-            if (flag(g, s, key))
-                env.insert(var, value);
+        auto setPairs = [&env](const QStringList &pairs) {
+            for (const QString &pair : pairs) {
+                const int eq = int(pair.indexOf('='));
+                if (eq > 0)
+                    env.insert(pair.left(eq), pair.mid(eq + 1));
+            }
         };
-        setIf("noRuntimeUpdate", "UMU_RUNTIME_UPDATE", "0");
-        setIf("umuLog", "UMU_LOG", "1");
-        setIf("noFixes", "PROTONFIXES_DISABLE", "1");
-        setIf("protonLog", "PROTON_LOG", "1");
-        setIf("noEsync", "PROTON_NO_ESYNC", "1");
-        setIf("noFsync", "PROTON_NO_FSYNC", "1");
-        setIf("wined3d", "PROTON_USE_WINED3D", "1");
-        setIf("wayland", "PROTON_ENABLE_WAYLAND", "1");
+        for (const ProtonOption &option : Launcher::protonOptions()) {
+            switch (option.kind) {
+            case ProtonOption::Toggle:
+                if (flag(g, s, option.key))
+                    setPairs(option.env);
+                break;
+            case ProtonOption::Text: {
+                const QString value = pick(g, s, option.key);
+                if (!value.isEmpty())
+                    for (const QString &name : option.env)
+                        env.insert(name, value);
+                break;
+            }
+            case ProtonOption::Choice: {
+                const QString value = pick(g, s, option.key);
+                for (const ProtonOption::ChoiceItem &choice : option.choices)
+                    if (!value.isEmpty() && choice.value == value)
+                        setPairs(choice.env);
+                break;
+            }
+            }
+        }
     }
 
     applyExports(env, s.value("env").toString());
@@ -970,6 +1093,17 @@ bool Launcher::linkRuntime(const QString &runtimeDir, QString *error)
     return true;
 }
 
+// Quote for a POSIX shell only when needed, so the preview can be pasted into a terminal
+static QString shellQuote(const QString &s)
+{
+    static const QRegularExpression safe("^[A-Za-z0-9_@%+=:,./-]+$");
+    if (safe.match(s).hasMatch())
+        return s;
+    QString q = s;
+    q.replace('\'', "'\\''");
+    return '\'' + q + '\'';
+}
+
 // Launch preview text
 QString Launcher::describe(const LaunchSpec &spec)
 {
@@ -979,7 +1113,10 @@ QString Launcher::describe(const LaunchSpec &spec)
     keys.sort();
     for (const QString &k : keys)
         if (!system.contains(k) || system.value(k) != spec.env.value(k))
-            out << k + "=" + spec.env.value(k);
-    out << QString() << spec.program + " " + spec.args.join(' ');
+            out << k + "=" + shellQuote(spec.env.value(k));
+    QStringList words{shellQuote(spec.program)};
+    for (const QString &a : spec.args)
+        words << shellQuote(a);
+    out << QString() << words.join(' ');
     return out.join('\n');
 }
