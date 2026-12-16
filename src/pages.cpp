@@ -27,61 +27,65 @@
 #include <QVBoxLayout>
 
 namespace {
-
-// Settings switch: the whole row is one control, label on the left, pill on the right
-class SwitchRow : public QCheckBox {
-public:
-    explicit SwitchRow(const QString &text) : QCheckBox(text)
+    
+    // Settings switch: the whole row is one control, label on the left, pill on the right
+    class SwitchRow : public QCheckBox {
+    public:
+        explicit SwitchRow(const QString &text) : QCheckBox(text)
+        {
+            setCursor(Qt::PointingHandCursor);
+            setMinimumHeight(58);
+        }
+        QSize sizeHint() const override
+        {
+            return QSize(QFontMetrics(font()).horizontalAdvance(text()) + 140, 58);
+        }
+        QSize minimumSizeHint() const override { return QSize(220, 58); }
+        
+    protected:
+        // The whole row is the switch. The default only reacts over the label text, so clicking
+        // the pill or the empty space did nothing.
+        bool hitButton(const QPoint &pos) const override { return rect().contains(pos); }
+        
+        void paintEvent(QPaintEvent *) override
+        {
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing);
+            const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+            p.setPen(QPen(hasFocus() ? QColor("#66c0ff") : QColor(255, 255, 255, 16), 2));
+            p.setBrush(hasFocus() ? QColor(26, 159, 255, 55) : QColor(10, 14, 20, 150));
+            p.drawRoundedRect(r, 12, 12);
+            
+            QFont f = font();
+            f.setPixelSize(18);
+            p.setFont(f);
+            p.setPen(QColor("#e8eef5"));
+            const QRectF textArea = r.adjusted(22, 0, -96, 0);
+            p.drawText(textArea, Qt::AlignVCenter | Qt::AlignLeft,
+                       QFontMetrics(f).elidedText(text(), Qt::ElideRight, int(textArea.width())));
+            
+            const QRectF pill(r.right() - 72, r.center().y() - 15, 54, 30);
+            p.setPen(Qt::NoPen);
+            p.setBrush(isChecked() ? QColor("#1a9fff") : QColor("#3a4a5e"));
+            p.drawRoundedRect(pill, 15, 15);
+            const qreal knob = 24;
+            const qreal x = isChecked() ? pill.right() - knob - 3 : pill.left() + 3;
+            p.setBrush(Qt::white);
+            p.drawEllipse(QRectF(x, pill.center().y() - knob / 2, knob, knob));
+        }
+    };
+    
+    // Fixed-width label column so every field starts at the same x
+    QLabel *rowLabel(const QString &text)
     {
-        setCursor(Qt::PointingHandCursor);
-        setMinimumHeight(58);
+        auto *label = new QLabel(text);
+        label->setObjectName("rowLabel");
+        label->setWordWrap(true);
+        label->setFixedWidth(260);
+        return label;
     }
-    QSize sizeHint() const override
-    {
-        return QSize(QFontMetrics(font()).horizontalAdvance(text()) + 140, 58);
-    }
-    QSize minimumSizeHint() const override { return QSize(220, 58); }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
-        p.setPen(QPen(hasFocus() ? QColor("#66c0ff") : QColor(255, 255, 255, 16), 2));
-        p.setBrush(hasFocus() ? QColor(26, 159, 255, 55) : QColor(10, 14, 20, 150));
-        p.drawRoundedRect(r, 12, 12);
-
-        QFont f = font();
-        f.setPixelSize(18);
-        p.setFont(f);
-        p.setPen(QColor("#e8eef5"));
-        const QRectF textArea = r.adjusted(22, 0, -96, 0);
-        p.drawText(textArea, Qt::AlignVCenter | Qt::AlignLeft,
-                   QFontMetrics(f).elidedText(text(), Qt::ElideRight, int(textArea.width())));
-
-        const QRectF pill(r.right() - 72, r.center().y() - 15, 54, 30);
-        p.setPen(Qt::NoPen);
-        p.setBrush(isChecked() ? QColor("#1a9fff") : QColor("#3a4a5e"));
-        p.drawRoundedRect(pill, 15, 15);
-        const qreal knob = 24;
-        const qreal x = isChecked() ? pill.right() - knob - 3 : pill.left() + 3;
-        p.setBrush(Qt::white);
-        p.drawEllipse(QRectF(x, pill.center().y() - knob / 2, knob, knob));
-    }
-};
-
-// Fixed-width label column so every field starts at the same x
-QLabel *rowLabel(const QString &text)
-{
-    auto *label = new QLabel(text);
-    label->setObjectName("rowLabel");
-    label->setWordWrap(true);
-    label->setFixedWidth(260);
-    return label;
-}
-
-const char *kPageStyle =
+    
+    const char *kPageStyle =
     "QLabel#heading { font-size: 38px; font-weight: 700; padding: 0 0 4px 4px; }"
     "QLabel#rowLabel { color: #c4d1e0; font-size: 18px; }"
     "QLabel#note { color: #8fa3b8; font-size: 15px; padding: 0 0 4px 0; }"
@@ -113,21 +117,35 @@ const char *kPageStyle =
     "QScrollBar::handle:vertical:hover { background: #4d6178; }"
     "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
     "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }";
+    
+    // Indented panes are sub-pages: shown only while their parent or a sibling is selected
+    void showSubPanes(QListWidget *list)
+    {
+        QList<int> parents;
+        for (int i = 0, parent = 0; i < list->count(); ++i) {
+            if (!list->item(i)->text().startsWith(' '))
+                parent = i;
+            parents << parent;
+        }
+        const int open = parents.value(list->currentRow(), -1);
+        for (int i = 0; i < list->count(); ++i)
+            list->item(i)->setHidden(parents.at(i) != i && parents.at(i) != open);
+    }
 }
 
 // Two-pane layout
 PanePage::PanePage(const QString &title, const QJsonObject &values, QWidget *parent)
-    : QWidget(parent), m_values(values)
+: QWidget(parent), m_values(values)
 {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(72, 48, 72, 40);
     root->setSpacing(20);
-
+    
     auto *heading = new QLabel(title);
     heading->setObjectName("heading");
     heading->setTextFormat(Qt::PlainText);
     root->addWidget(heading);
-
+    
     auto *body = new QHBoxLayout;
     body->setSpacing(24);
     m_list = new QListWidget;
@@ -136,7 +154,7 @@ PanePage::PanePage(const QString &title, const QJsonObject &values, QWidget *par
     body->addWidget(m_list);
     body->addWidget(m_stack, 1);
     root->addLayout(body, 1);
-
+    
     auto *buttons = new QHBoxLayout;
     buttons->setSpacing(14);
     buttons->addStretch();
@@ -153,15 +171,16 @@ PanePage::PanePage(const QString &title, const QJsonObject &values, QWidget *par
     buttons->addWidget(cancel);
     buttons->addWidget(save);
     root->addLayout(buttons);
-
+    
     setStyleSheet(QString::fromLatin1(kPageStyle));
-
+    
     connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
         m_stack->setCurrentIndex(row);
+        showSubPanes(m_list);
         for (auto &refresh : m_refreshers)
             refresh();
     });
-
+    
     auto doSave = [this] { if (onSave) onSave(this->values()); };
     auto doCancel = [this] { if (onCancel) onCancel(); };
     connect(save, &QPushButton::clicked, this, doSave);
@@ -177,7 +196,7 @@ PanePage::PanePage(const QString &title, const QJsonObject &values, QWidget *par
     auto *ctrlS = new QShortcut(QKeySequence::Save, this);
     ctrlS->setContext(Qt::WidgetWithChildrenShortcut);
     connect(ctrlS, &QShortcut::activated, this, doSave);
-
+    
     setFocusProxy(m_list);
 }
 
@@ -210,6 +229,7 @@ void PanePage::pane(const QString &name)
     m_list->addItem(name);
     if (m_list->count() == 1)
         m_list->setCurrentRow(0);
+    showSubPanes(m_list);
 }
 
 // Help text
@@ -246,8 +266,8 @@ void PanePage::path(const QString &key, const QString &label, bool directory,
     connect(browse, &QPushButton::clicked, this, [this, edit, label, directory, filter] {
         const QString start = QFileInfo(edit->text()).absolutePath();
         const QString chosen = directory
-            ? QFileDialog::getExistingDirectory(this, label, start)
-            : QFileDialog::getOpenFileName(this, label, start, filter);
+        ? QFileDialog::getExistingDirectory(this, label, start)
+        : QFileDialog::getOpenFileName(this, label, start, filter);
         if (!chosen.isEmpty())
             edit->setText(chosen);
     });
@@ -407,20 +427,20 @@ bool PanePage::eventFilter(QObject *watched, QEvent *event)
 {
     if (event->type() != QEvent::KeyPress)
         return QWidget::eventFilter(watched, event);
-
+    
     auto *key = static_cast<QKeyEvent *>(event);
     if (key->modifiers() != Qt::NoModifier && key->modifiers() != Qt::KeypadModifier)
         return false;
-
+    
     auto *w = static_cast<QWidget *>(watched);
     const int k = key->key();
     const bool enter = k == Qt::Key_Return || k == Qt::Key_Enter;
-
+    
     if (k == Qt::Key_PageUp || k == Qt::Key_PageDown) {
         switchPane(k == Qt::Key_PageUp ? -1 : 1);
         return true;
     }
-
+    
     if (w == m_list) {
         if (k == Qt::Key_Right || enter) {
             focusRow(0);
@@ -428,7 +448,7 @@ bool PanePage::eventFilter(QObject *watched, QEvent *event)
         }
         return false;
     }
-
+    
     if (w == m_cancel || w == m_save) {
         if (enter)
             static_cast<QPushButton *>(w)->click();
@@ -442,19 +462,19 @@ bool PanePage::eventFilter(QObject *watched, QEvent *event)
             return false;
         return true;
     }
-
+    
     int row = 0, column = 0;
     if (!locate(w, &row, &column))
         return false;
     m_lastRow = row;
     const Row current = m_rows.at(m_stack->currentIndex()).at(row);
     const int last = int(m_rows.at(m_stack->currentIndex()).size()) - 1;
-
+    
     auto up = [&] { if (row > 0) focusRow(row - 1); };
     auto down = [&] { row < last ? focusRow(row + 1) : m_save->setFocus(); };
     auto left = [&] { column > 0 ? current.at(column - 1)->setFocus() : focusList(); };
     auto right = [&] { if (column + 1 < current.size()) current.at(column + 1)->setFocus(); };
-
+    
     if (auto *area = qobject_cast<QPlainTextEdit *>(w)) {
         QTextCursor cursor = area->textCursor();
         if (k == Qt::Key_Up && !cursor.movePosition(QTextCursor::Up))
@@ -467,7 +487,7 @@ bool PanePage::eventFilter(QObject *watched, QEvent *event)
             return false;
         return true;
     }
-
+    
     if (auto *edit = qobject_cast<QLineEdit *>(w)) {
         if (k == Qt::Key_Left && (edit->cursorPosition() > 0 || edit->hasSelectedText()))
             return false;
@@ -479,7 +499,7 @@ bool PanePage::eventFilter(QObject *watched, QEvent *event)
             return true;
         }
     }
-
+    
     if (enter) {
         if (auto *box = qobject_cast<QCheckBox *>(w))
             box->toggle();
@@ -489,13 +509,13 @@ bool PanePage::eventFilter(QObject *watched, QEvent *event)
             button->click();
         return true;
     }
-
+    
     switch (k) {
-    case Qt::Key_Up: up(); return true;
-    case Qt::Key_Down: down(); return true;
-    case Qt::Key_Left: left(); return true;
-    case Qt::Key_Right: right(); return true;
-    default: return false;
+        case Qt::Key_Up: up(); return true;
+        case Qt::Key_Down: down(); return true;
+        case Qt::Key_Left: left(); return true;
+        case Qt::Key_Right: right(); return true;
+        default: return false;
     }
 }
 
@@ -509,37 +529,37 @@ QJsonObject PanePage::values() const
 }
 
 namespace {
-const char *kExe = "Programs (*.exe *.EXE *.bat *.BAT *.msi *.MSI);;All files (*)";
-const char *kImages = "Images (*.png *.jpg *.jpeg *.webp)";
-const char *kVideos = "Videos (*.mp4 *.mkv *.webm *.mov *.avi);;All files (*)";
-const char *kSounds = "Sounds (*.wav);;All files (*)";
-const char *kEnvHint = "NAME=value, one per line";
-
-// Panes of Proton, umu and driver options, generated from the launcher's option table
-const char *kOptionGroups[] = {"Runtime", "Compatibility", "Graphics", "Input and audio", "Debug"};
-
-void addProtonOptions(PanePage *p, const QString &group, bool perGame)
-{
-    for (const ProtonOption &o : Launcher::protonOptions()) {
-        if (o.group != group)
-            continue;
-        switch (o.kind) {
-        case ProtonOption::Toggle:
-            perGame ? p->toggle(o.key, o.label) : p->check(o.key, o.label);
-            break;
-        case ProtonOption::Text:
-            p->text(o.key, o.label, o.hint);
-            break;
-        case ProtonOption::Choice: {
-            QList<QPair<QString, QString>> items;
-            for (const ProtonOption::ChoiceItem &choice : o.choices)
-                items.append(qMakePair(choice.label, choice.value));
-            p->choice(o.key, o.label, items);
-            break;
-        }
+    const char *kExe = "Programs (*.exe *.EXE *.bat *.BAT *.msi *.MSI);;All files (*)";
+    const char *kImages = "Images (*.png *.jpg *.jpeg *.webp)";
+    const char *kVideos = "Videos (*.mp4 *.mkv *.webm *.mov *.avi);;All files (*)";
+    const char *kSounds = "Sounds (*.wav);;All files (*)";
+    const char *kEnvHint = "NAME=value, one per line";
+    
+    // Panes of Proton, umu and driver options, generated from the launcher's option table
+    const char *kOptionGroups[] = {"Runtime", "Compatibility", "Graphics", "Input and audio", "Debug"};
+    
+    void addProtonOptions(PanePage *p, const QString &group, bool perGame)
+    {
+        for (const ProtonOption &o : Launcher::protonOptions()) {
+            if (o.group != group)
+                continue;
+            switch (o.kind) {
+                case ProtonOption::Toggle:
+                    perGame ? p->toggle(o.key, o.label) : p->check(o.key, o.label);
+                    break;
+                case ProtonOption::Text:
+                    p->text(o.key, o.label, o.hint);
+                    break;
+                case ProtonOption::Choice: {
+                    QList<QPair<QString, QString>> items;
+                    for (const ProtonOption::ChoiceItem &choice : o.choices)
+                        items.append(qMakePair(choice.label, choice.value));
+                    p->choice(o.key, o.label, items);
+                    break;
+                }
+            }
         }
     }
-}
 }
 
 // Settings fields
@@ -547,20 +567,20 @@ PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount,
                            std::function<int()> removeMissing)
 {
     auto *p = new PanePage("Settings", settings);
-
-    p->pane("Paths");
+    
+    p->pane("Proton");
     p->path("umuRun", "umu-run executable", false);
     p->path("protonPath", "Default Proton folder", true);
     p->path("steamrt4", "steamrt4 folder", true);
     p->path("prefixRoot", "Prefix root", true);
-
+    
     for (const char *group : kOptionGroups) {
-        p->pane(group);
+        p->pane("      " + QString(group)); // indented: Proton sub-page
         addProtonOptions(p, group, false);
         if (QString(group) == "Runtime")
             p->text("store", "Default STORE");
     }
-
+    
     p->pane("Gamescope");
     p->check("gamescope", "Run games in gamescope");
     p->path("gamescopeBin", "gamescope executable", false);
@@ -571,7 +591,7 @@ PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount,
     p->text("gsRefresh", "Refresh limit");
     p->choice("gsFilter", "Upscale filter",
               {{"Default", ""}, {"FSR", "fsr"}, {"NIS", "nis"}, {"Nearest", "nearest"},
-               {"Linear", "linear"}});
+              {"Linear", "linear"}});
     p->text("gsSharpness", "Sharpness");
     p->check("gsFullscreen", "Fullscreen");
     p->check("gsBorderless", "Borderless");
@@ -579,13 +599,13 @@ PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount,
     p->check("gsHdr", "HDR");
     p->check("gsGrab", "Force grab cursor");
     p->text("gsExtra", "Extra arguments");
-
+    
     p->pane("Overrides");
     p->check("mangohud", "MangoHud");
     p->check("gamemode", "GameMode");
     p->text("wrapper", "Command wrapper");
     p->multiline("env", "Global exports", kEnvHint);
-
+    
     p->pane("Emulators");
     p->note("Empty uses the default shown in grey. {rom} marks where the game file goes.");
     for (const Systems::Info &info : Systems::all()) {
@@ -596,56 +616,40 @@ PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount,
         if (!command.isEmpty()) {
             const QStringList parts = QProcess::splitCommand(command);
             const bool found = !parts.isEmpty()
-                && !QStandardPaths::findExecutable(parts.first()).isEmpty();
+            && !QStandardPaths::findExecutable(parts.first()).isEmpty();
             hint = command + (found ? "" : "  (not installed)");
         }
         p->path("emu_" + QString::fromLatin1(info.id), QString::fromLatin1(info.label), false,
                 "All files (*)", hint);
     }
     p->text("steamCmd", "Steam command", "steam");
-
-    p->pane("Artwork");
-    p->secret("sgdbKey", "SteamGridDB API key");
-    p->check("sgdbAuto", "Download artwork when games are added");
-
-    p->pane("Interface");
-    p->check("fullscreen", "Start fullscreen");
-    p->check("noSounds", "Mute sound effects");
-    p->text("soundVolume", "Sound volume", "70");
-    p->path("soundClick", "Button click sound", false, kSounds);
-    p->path("soundStart", "Startup sound", false, kSounds);
-    p->path("soundClose", "Close sound", false, kSounds);
-    p->path("startupVideo", "Startup animation video", false, kVideos);
-    p->path("exitVideo", "Exit animation video", false, kVideos);
-    p->check("exitPlaysStartup", "Play the startup video on exit too");
-    p->check("videoWithSound", "Play sounds with the videos");
-
+    
     p->pane("Epic Games");
     p->path("legendaryCmd", "Legendary program", false, "All files (*)", "legendary");
     p->note("Open the login page, sign in, then paste the authorization code.");
     const QString saved = Epic::cachedAccount();
     QLabel *account = p->status(
         "Account", saved.isEmpty() ? "Not checked"
-                                   : "Saved login: " + saved);
+        : "Saved login: " + saved);
     QLineEdit *code = p->field("Authorization code", "paste it here", true);
     QPushButton *openLogin = p->button("1. Open the Epic login page");
     QPushButton *logIn = p->button("2. Log in with the code");
     QPushButton *logOut = p->button("Log out");
     QPushButton *check = p->button("Check login status");
-
+    
     auto refresh = [p, account] {
         account->setText("Checking...");
         Epic::status(p->values(), p, [account](const QString &name, const QString &error) {
             account->setText(!error.isEmpty() ? error
-                             : name.isEmpty() ? "Not logged in"
-                                              : "Logged in as " + name);
+            : name.isEmpty() ? "Not logged in"
+            : "Logged in as " + name);
         });
     };
     QObject::connect(check, &QPushButton::clicked, p, refresh);
     QObject::connect(openLogin, &QPushButton::clicked, p, [account] {
         if (!QDesktopServices::openUrl(QUrl(QString::fromLatin1(Epic::kLoginUrl))))
             account->setText("Could not open a browser. Open " + QString::fromLatin1(Epic::kLoginUrl)
-                             + " on any device and copy the code.");
+            + " on any device and copy the code.");
     });
     QObject::connect(logIn, &QPushButton::clicked, p, [p, account, code, refresh] {
         account->setText("Logging in...");
@@ -665,12 +669,12 @@ PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount,
                 account->setText("Log out failed: " + message);
         });
     });
-
+    
     p->pane("Library");
     QLabel *moved = p->status(
         "Moved files",
         missingCount == 0 ? QString("None")
-                          : QString("%1 game(s) with a moved or deleted file").arg(missingCount));
+        : QString("%1 game(s) with a moved or deleted file").arg(missingCount));
     QPushButton *clearMoved = p->button("Remove all moved games");
     clearMoved->setEnabled(missingCount > 0 && removeMissing);
     QObject::connect(clearMoved, &QPushButton::clicked, p, [moved, clearMoved, removeMissing] {
@@ -680,7 +684,23 @@ PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount,
         moved->setText(QString("Removed %1 game(s).").arg(removed));
         clearMoved->setEnabled(false);
     });
-
+    
+    p->pane("Artwork");
+    p->secret("sgdbKey", "SteamGridDB API key");
+    p->check("sgdbAuto", "Download artwork when games are added");
+    
+    p->pane("Interface");
+    p->check("fullscreen", "Start fullscreen");
+    p->check("noSounds", "Mute sound effects");
+    p->text("soundVolume", "Sound volume", "70");
+    p->path("soundClick", "Button click sound", false, kSounds);
+    p->path("soundStart", "Startup sound", false, kSounds);
+    p->path("soundClose", "Close sound", false, kSounds);
+    p->path("startupVideo", "Startup animation video", false, kVideos);
+    p->path("exitVideo", "Exit animation video", false, kVideos);
+    p->check("exitPlaysStartup", "Play the startup video on exit too");
+    p->check("videoWithSound", "Play sounds with the videos");
+    
     p->pane("Power");
     p->text("quitCmd", "Quit command");
     p->text("poweroffCmd", "Power off command", "systemctl poweroff");
@@ -692,7 +712,7 @@ PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount,
 PanePage *makeGamePage(const QJsonObject &settings, const QJsonObject &game)
 {
     auto *p = new PanePage("Configure " + game.value("name").toString(), game);
-
+    
     p->pane("General");
     p->text("name", "Name");
     const QString kind = Launcher::type(game);
@@ -721,13 +741,13 @@ PanePage *makeGamePage(const QJsonObject &settings, const QJsonObject &game)
         p->path("workDir", "Working directory", true);
         p->text("args", "Arguments");
     }
-
+    
     p->pane("Artwork");
     p->path("portrait", "Portrait cover", false, kImages);
     p->path("landscape", "Landscape cover", false, kImages);
     p->path("logo", "Logo", false, kImages);
     p->path("hero", "Background", false, kImages);
-
+    
     if (kind == "windows" || kind == "epic") {
         p->pane("Proton");
         p->path("protonPath", "Proton override", true);
@@ -736,25 +756,25 @@ PanePage *makeGamePage(const QJsonObject &settings, const QJsonObject &game)
         p->text("store", "STORE");
         p->choice("protonVerb", "Proton verb",
                   {{"Default", ""}, {"run", "run"},
-                   {"runinprefix", "runinprefix"}});
+                  {"runinprefix", "runinprefix"}});
         for (const char *group : kOptionGroups) {
             p->pane(group);
             addProtonOptions(p, group, true);
         }
     }
-
+    
     if (kind != "steam") {
         p->pane("Display");
         p->toggle("gamescope", "Gamescope");
         p->text("gamescopeArgs", "Gamescope arguments");
         p->toggle("mangohud", "MangoHud");
         p->toggle("gamemode", "GameMode");
-
+        
         p->pane("Environment");
         p->multiline("env", "Exports", kEnvHint);
         p->text("wrapper", "Command wrapper");
     }
-
+    
     p->pane("Launch preview");
     p->preview("What will run", [settings](const QJsonObject &g) {
         return Launcher::describe(Launcher::build(settings, g));
