@@ -319,7 +319,11 @@ MainWindow::MainWindow()
     };
 
     m_overlay = new LaunchOverlay(m_backdrop);
-    m_overlay->onClosed = [this] { m_carousel->setFocus(); };
+    m_overlay->onClosed = [this] {
+        m_stack->show();
+        m_carousel->setFocus();
+    };
+    m_overlay->onEscape = [this] { closeOverlay(); };
 
     m_playTimer.setInterval(5000);
     connect(&m_playTimer, &QTimer::timeout, this, [this] { trackingTick(); });
@@ -522,13 +526,13 @@ void MainWindow::trackingTick()
                 m_overlay->markLaunched();
             } else if (m_waitClock.elapsed() > 10 * 60 * 1000) {
                 stopTracking();
-                m_overlay->finish(cardArea());
+                closeOverlay();
             }
             return;
         }
         if (!up) {
             stopTracking();
-            m_overlay->finish(cardArea());
+            closeOverlay();
             return;
         }
     }
@@ -1370,6 +1374,25 @@ void MainWindow::showMenu(int index, QPoint pos)
 }
 
 // Highlighted card in window coordinates
+void MainWindow::closeOverlay()
+{
+    if (!m_overlay->isVisible())
+        return;
+    // Fresh picture of the interface: the game's place in the library may have changed
+    // (shown only for the instant of the grab, so it never appears on screen)
+    m_stack->show();
+    const QPixmap shot = m_stack->grab();
+    m_stack->hide();
+    m_overlay->finish(shot, m_stack->mapTo(m_backdrop, QPoint(0, 0)), logoSpot(),
+                      m_carousel->selectedLogo());
+}
+
+QRectF MainWindow::logoSpot() const
+{
+    const QRectF a = m_carousel->logoBox();
+    return QRectF(m_carousel->mapTo(m_backdrop, a.topLeft().toPoint()), a.size());
+}
+
 QRect MainWindow::cardArea() const
 {
     const QRect card = m_carousel->selectedCard();
@@ -1412,11 +1435,15 @@ void MainWindow::play(int index)
         persist();
         refresh(index);
     };
-    const QString art = game.value("hero").toString();
-    auto showTransition = [this, art, game] {
-        m_overlay->start(cardArea(), m_carousel->selectedImage(),
-                         art.isEmpty() ? game.value("landscape").toString() : art,
+    auto showTransition = [this, game] {
+        // The backdrop already shows the hero; only fall back to the landscape when it has none
+        const QString extra = game.value("hero").toString().isEmpty()
+            ? game.value("landscape").toString() : QString();
+        const QPixmap shot = m_stack->grab();
+        const QPoint origin = m_stack->mapTo(m_backdrop, QPoint(0, 0));
+        m_overlay->start(shot, origin, logoSpot(), m_carousel->selectedLogo(), extra,
                          game.value("logo").toString(), game.value("name").toString());
+        m_stack->hide(); // the overlay now paints the interface as it slides away
     };
     if (kind == "steam") {
         QProcess steam;
@@ -1472,13 +1499,13 @@ void MainWindow::play(int index)
                               : name + " exited with an error. Log: " + log);
         stopTracking();
         activateWindow();
-        m_overlay->finish(cardArea());
+        closeOverlay();
     });
     connect(m_process, &QProcess::errorOccurred, this,
             [this, program = spec.program](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) {
             stopTracking();
-            m_overlay->finish(cardArea());
+            closeOverlay();
             m_status->setText("Could not start " + program);
             QMessageBox::warning(this, "Launch failed",
                                  "Could not start " + program + ". Check Settings.");

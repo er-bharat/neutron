@@ -466,6 +466,18 @@ QRect Carousel::cardStrip() const
 }
 
 // Logo band (the logo fade is the only thing animating there)
+QPixmap Carousel::selectedLogo()
+{
+    if (m_current < 0 || m_current >= m_games.size())
+        return QPixmap();
+    return art(m_games.at(m_current).value("logo").toString(), logoSize(), false);
+}
+
+QRectF Carousel::logoBox() const
+{
+    return QRectF(QPointF(width() * 0.06, height() * 0.25), logoSize());
+}
+
 QRect Carousel::logoRect() const
 {
     return QRectF(QPointF(width() * 0.06, height() * 0.25), logoSize())
@@ -831,22 +843,38 @@ LaunchOverlay::LaunchOverlay(QWidget *parent) : QWidget(parent)
     parent->installEventFilter(this);
     hide();
 
-    m_zoom.setDuration(420);
-    m_zoom.setEasingCurve(QEasingCurve::InOutCubic);
+    m_zoom.setDuration(520);
+    m_zoom.setEasingCurve(QEasingCurve::OutCubic);
     connect(&m_zoom, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
         m_progress = v.toReal();
         update();
     });
+    for (auto *a : {&m_artAnim, &m_logoAnim}) {
+        a->setStartValue(0.0);
+        a->setEndValue(1.0);
+        a->setEasingCurve(QEasingCurve::OutCubic);
+        a->setDuration(450);
+    }
+    connect(&m_artAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_artIn = v.toReal();
+        update();
+    });
+    connect(&m_logoAnim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+        m_logoIn = v.toReal();
+        update();
+    });
     connect(&m_zoom, &QVariantAnimation::finished, this, [this] {
-        if (!m_closing)
+        if (!m_closing) {
+            m_spin.start(); // the wheel only turns once the logo has settled
             return;
+        }
         m_spin.stop();
         hide();
-        // Full-screen pictures are only needed while the overlay is shown
+        // Pictures are only needed while the overlay is shown
         ++m_token;
         m_art = QPixmap();
         m_logo = QPixmap();
-        m_cardImage = QPixmap();
+        m_shot = QPixmap();
         if (onClosed)
             onClosed();
     });
@@ -898,37 +926,45 @@ void LaunchOverlay::markLaunched()
     }
 }
 
-// Card expands to full screen
-void LaunchOverlay::start(const QRect &card, const QPixmap &cardImage, const QString &artPath,
-                          const QString &logoPath, const QString &name)
+// Interface slides away, logo glides to the centre
+void LaunchOverlay::start(const QPixmap &homeShot, const QPoint &shotOrigin,
+                          const QRectF &logoFrom, const QPixmap &logoPreview,
+                          const QString &artPath, const QString &logoPath, const QString &name)
 {
-    m_card = card;
-    m_cardImage = cardImage;
+    m_shot = homeShot;
+    m_shotOrigin = shotOrigin;
+    m_logoFrom = logoFrom;
     m_art = QPixmap();
-    m_logo = QPixmap();
+    m_logo = logoPreview;
     m_name = name;
     m_closing = false;
     m_launched = false;
     m_wheelAlpha = 1.0;
     m_launchClock.start();
     m_progress = 0.0;
+    m_artAnim.stop();
+    m_logoAnim.stop();
+    m_artIn = 0.0;
+    // The carousel's own logo picture is used right away so nothing pops in
+    m_logoPending = !logoPath.isEmpty() && m_logo.isNull();
+    m_logoIn = m_logoPending ? 0.0 : 1.0;
     setGeometry(parentWidget()->rect());
     show();
     raise();
     setFocus();
-    m_spin.start();
     animateTo(1.0);
 
     const quint64 token = ++m_token;
     const QSize target = size() * devicePixelRatioF();
     if (target.isEmpty())
         return;
+    // Only needed when the backdrop has no picture of its own
     if (!artPath.isEmpty()) {
         Thumbs::async(this, -1, [artPath, target] { return Thumbs::load(artPath, target, true); },
                       [this, token](const QImage &image) {
             if (token == m_token) {
                 m_art = QPixmap::fromImage(image);
-                update();
+                m_artAnim.start();
             }
         });
     }
@@ -938,20 +974,36 @@ void LaunchOverlay::start(const QRect &card, const QPixmap &cardImage, const QSt
         Thumbs::async(this, -1,
                       [logoPath, logoBox] { return Thumbs::load(logoPath, logoBox, false); },
                       [this, token](const QImage &image) {
-            if (token == m_token) {
-                m_logo = QPixmap::fromImage(image);
+            if (token != m_token)
+                return;
+            const bool had = !m_logo.isNull();
+            if (!image.isNull())
+                m_logo = QPixmap::fromImage(image); // sharper copy, same shape
+            m_logoPending = false;
+            if (had || m_logo.isNull()) {
+                m_logoIn = 1.0;
                 update();
+            } else {
+                m_logoAnim.start();
             }
         });
     }
 }
 
-// Screen shrinks back to the card
-void LaunchOverlay::finish(const QRect &card)
+// Interface slides back in, logo returns to its place
+void LaunchOverlay::finish(const QPixmap &homeShot, const QPoint &shotOrigin,
+                           const QRectF &logoFrom, const QPixmap &logoPreview)
 {
     if (!isVisible() || m_closing)
         return;
-    m_card = card;
+    if (!homeShot.isNull()) {
+        m_shot = homeShot;
+        m_shotOrigin = shotOrigin;
+    }
+    if (!logoFrom.isEmpty())
+        m_logoFrom = logoFrom;
+    if (m_logo.isNull() && !logoPreview.isNull())
+        m_logo = logoPreview;
     m_closing = true;
     animateTo(0.0);
 }
@@ -961,12 +1013,12 @@ void LaunchOverlay::animateTo(qreal target)
 {
     m_zoom.stop();
     if (target < m_progress) {
-        // Closing: quick start, soft landing on the card; shorter if cancelled mid-open
-        m_zoom.setDuration(int(380 * qBound(0.5, m_progress, 1.0)));
+        // Closing: shorter if cancelled mid-open
+        m_zoom.setDuration(int(480 * qBound(0.5, m_progress, 1.0)));
         m_zoom.setEasingCurve(QEasingCurve::OutCubic);
     } else {
-        m_zoom.setDuration(420);
-        m_zoom.setEasingCurve(QEasingCurve::InOutCubic);
+        m_zoom.setDuration(520);
+        m_zoom.setEasingCurve(QEasingCurve::OutCubic);
     }
     m_zoom.setStartValue(m_progress);
     m_zoom.setEndValue(target);
@@ -981,74 +1033,73 @@ bool LaunchOverlay::eventFilter(QObject *watched, QEvent *event)
     return QWidget::eventFilter(watched, event);
 }
 
-// Artwork and loading wheel
+// Sliding interface, gliding logo and loading wheel
 void LaunchOverlay::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
     p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-
     const qreal t = m_progress;
-    const QRectF from(m_card), to(rect());
-    // Edges on whole device pixels so the artwork does not shimmer while it moves
-    const qreal dpr = devicePixelRatioF();
-    auto snap = [dpr](qreal v) { return std::round(v * dpr) / dpr; };
-    const QRectF area(QPointF(snap(from.left() + (to.left() - from.left()) * t),
-                              snap(from.top() + (to.top() - from.top()) * t)),
-                      QPointF(snap(from.right() + (to.right() - from.right()) * t),
-                              snap(from.bottom() + (to.bottom() - from.bottom()) * t)));
-    QPainterPath clip;
-    clip.addRoundedRect(area, 8 * (1 - t), 8 * (1 - t));
-    p.setClipPath(clip);
-    p.fillRect(area, QColor(14, 20, 27));
-    drawCover(p, area, m_cardImage);
-    p.setOpacity(t);
-    drawCover(p, area, m_art);
-    p.setOpacity(1.0);
-    // Dimming fades with the zoom, so the finished card matches the carousel exactly
-    p.fillRect(area, QColor(0, 0, 0, int(90 * t)));
 
-    // Game logo, centred; fades in as the card fills the screen and out as it shrinks
-    p.setClipping(false);
-    // The logo leaves in the first part of the close, before the card shrinks far
-    const qreal logoOpacity = m_closing ? qBound(0.0, (t - 0.7) / 0.3, 1.0)
-                                        : qBound(0.0, (t - 0.35) / 0.65, 1.0);
-    if (logoOpacity > 0.0) {
-        p.setOpacity(logoOpacity);
-        const QRectF box(0, 0, width() * 0.34, height() * 0.28);
-        if (!m_logo.isNull()) {
-            const QSizeF s = QSizeF(m_logo.size() / m_logo.devicePixelRatioF())
-                                 .scaled(box.size(), Qt::KeepAspectRatio);
-            p.drawPixmap(QRectF(QPointF(width() / 2.0 - s.width() / 2.0,
-                                        height() / 2.0 - s.height() / 2.0), s),
-                         m_logo, QRectF(m_logo.rect()));
-        } else if (!m_name.isEmpty()) {
-            QFont f = p.font();
-            f.setPixelSize(qMax(24, height() / 16));
-            f.setBold(true);
-            p.setFont(f);
-            p.setPen(Qt::white);
-            p.drawText(QRectF(box.translated(width() / 2.0 - box.width() / 2.0,
-                                             height() / 2.0 - box.height() / 2.0)),
-                       Qt::AlignCenter | Qt::TextWordWrap, m_name);
-        }
+    // Backdrop picture, only when the backdrop has none of its own
+    if (!m_art.isNull() && m_artIn > 0.0) {
+        p.setOpacity(m_artIn * t);
+        drawCover(p, rect(), m_art);
         p.setOpacity(1.0);
     }
+    // Slight dimming as the interface leaves, so the logo reads clearly
+    p.fillRect(rect(), QColor(0, 0, 0, int(80 * t)));
 
-    if (m_closing) {
-        // The selection ring fades in as the card lands, like the carousel's own
-        const qreal ring = qBound(0.0, (0.3 - t) / 0.3, 1.0);
-        if (ring > 0.0) {
-            p.setOpacity(ring);
-            p.setPen(QPen(Qt::white, 3));
-            p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(area.adjusted(-3, -3, 3, 3), 10, 10);
-            p.setOpacity(1.0);
-        }
-        return;
+    // The interface: everything above the logo slides up, everything below slides down
+    const QRectF band = m_logoFrom.isEmpty() ? QRectF(0, height() * 0.4, width(), height() * 0.2)
+                                             : m_logoFrom.adjusted(-4, -4, 4, 4);
+    if (!m_shot.isNull()) {
+        const QPointF origin(m_shotOrigin);
+        const QRectF top(0, 0, width(), band.top());
+        const QRectF bottom(0, band.bottom(), width(), height() - band.bottom());
+        const qreal dyTop = -(top.height() + 2) * t;
+        const qreal dyBottom = (bottom.height() + 2) * t;
+        p.save();
+        p.setClipRect(top.translated(0, dyTop));
+        p.drawPixmap(origin + QPointF(0, dyTop), m_shot);
+        p.restore();
+        p.save();
+        p.setClipRect(bottom.translated(0, dyBottom));
+        p.drawPixmap(origin + QPointF(0, dyBottom), m_shot);
+        p.restore();
     }
-    if (m_wheelAlpha <= 0.0)
+
+    // Logo: glides from its place in the carousel to the screen centre
+    const QRectF box(width() / 2.0 - width() * 0.17, height() / 2.0 - height() * 0.14,
+                     width() * 0.34, height() * 0.28);
+    const QRectF start = m_logoFrom.isEmpty() ? box : m_logoFrom;
+    if (!m_logo.isNull()) {
+        const QSizeF px = QSizeF(m_logo.size()) / m_logo.devicePixelRatioF();
+        const QSizeF s0 = px.scaled(start.size(), Qt::KeepAspectRatio);
+        const QSizeF s1 = px.scaled(box.size(), Qt::KeepAspectRatio);
+        const QRectF r0(QPointF(start.left(), start.bottom() - s0.height()), s0);
+        const QRectF r1(QPointF(box.center().x() - s1.width() / 2.0,
+                                box.center().y() - s1.height() / 2.0), s1);
+        const QRectF r(r0.topLeft() + (r1.topLeft() - r0.topLeft()) * t,
+                       r0.size() + (r1.size() - r0.size()) * t);
+        p.setOpacity(m_logoIn);
+        p.drawPixmap(r, m_logo, QRectF(m_logo.rect()));
+        p.setOpacity(1.0);
+    } else if (!m_name.isEmpty() && !m_logoPending) {
+        // No logo picture: the game name makes the same trip
+        QFont f = p.font();
+        f.setBold(true);
+        f.setPixelSize(qMax(24, height() / 16));
+        p.setFont(f);
+        p.setPen(Qt::white);
+        const QRectF r(start.topLeft() + (box.topLeft() - start.topLeft()) * t,
+                       start.size() + (box.size() - start.size()) * t);
+        p.drawText(r, Qt::AlignHCenter | Qt::AlignVCenter | Qt::TextWordWrap, m_name);
+    }
+
+    // Loading wheel arrives once the logo is nearly in place
+    if (m_closing || m_wheelAlpha <= 0.0 || t < 0.7)
         return;
-    p.setOpacity(m_wheelAlpha);
+    p.setOpacity(m_wheelAlpha * qBound(0.0, (t - 0.7) / 0.3, 1.0));
     const qreal radius = qMax(18.0, height() / 28.0);
     const QPointF centre(width() / 2.0, height() * 5.0 / 6.0);
     const QRectF wheel(centre.x() - radius, centre.y() - radius, 2 * radius, 2 * radius);
@@ -1061,6 +1112,6 @@ void LaunchOverlay::paintEvent(QPaintEvent *)
 // Esc returns to the library
 void LaunchOverlay::keyPressEvent(QKeyEvent *e)
 {
-    if (e->key() == Qt::Key_Escape)
-        finish(m_card);
+    if (e->key() == Qt::Key_Escape && onEscape)
+        onEscape();
 }

@@ -42,6 +42,8 @@ public:
     int current() const { return m_current; }
     void select(int index);
     QRect selectedCard() const;
+    QPixmap selectedLogo();
+    QRectF logoBox() const; // where the logo sits, in carousel coordinates
     QPixmap selectedImage();
 
     std::function<void(int)> onSelected;
@@ -108,16 +110,21 @@ private:
     QSet<QString> m_pending;
 };
 
-// Game launch and exit transition
+// Game launch and exit transition: the interface slides away, the logo glides to the
+// centre and a spinner appears. The full-screen backdrop stays put underneath.
 class LaunchOverlay : public QWidget {
 public:
     explicit LaunchOverlay(QWidget *parent);
-    void start(const QRect &card, const QPixmap &cardImage, const QString &artPath,
-               const QString &logoPath = QString(), const QString &name = QString());
-    void finish(const QRect &card);
+    // homeShot: picture of the interface, drawn at shotOrigin; logoFrom: where the logo sits in it
+    void start(const QPixmap &homeShot, const QPoint &shotOrigin, const QRectF &logoFrom,
+               const QPixmap &logoPreview, const QString &artPath, const QString &logoPath,
+               const QString &name);
+    void finish(const QPixmap &homeShot, const QPoint &shotOrigin, const QRectF &logoFrom,
+                const QPixmap &logoPreview);
     void markLaunched();
 
     std::function<void()> onClosed;
+    std::function<void()> onEscape;
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -128,8 +135,10 @@ private:
     void animateTo(qreal target);
     QRect wheelArea() const;
 
-    QRect m_card;
-    QPixmap m_cardImage, m_art, m_logo;
+    QPixmap m_shot;
+    QPoint m_shotOrigin;
+    QRectF m_logoFrom;
+    QPixmap m_art, m_logo;
     QString m_name;
     qreal m_progress = 0.0;
     qreal m_angle = 0.0;
@@ -140,4 +149,9 @@ private:
     quint64 m_token = 0;
     QVariantAnimation m_zoom;
     QTimer m_spin;
+    qreal m_artIn = 0.0;
+    qreal m_logoIn = 0.0;
+    bool m_logoPending = false;
+    QVariantAnimation m_artAnim;
+    QVariantAnimation m_logoAnim;
 };

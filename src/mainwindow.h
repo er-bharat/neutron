@@ -44,6 +44,8 @@ private:
     void play(int index);
     void stopGame();
     QRect cardArea() const;
+    QRectF logoSpot() const;
+    void closeOverlay();
     void showMenu(int index, QPoint pos);
     void showPage(PanePage *page);
     void closePage();
