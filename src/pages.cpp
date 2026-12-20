@@ -13,6 +13,7 @@
 #include <QLineEdit>
 #include <QFontMetrics>
 #include <QPainter>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QDesktopServices>
@@ -74,6 +75,21 @@ namespace {
             p.drawEllipse(QRectF(x, pill.center().y() - knob / 2, knob, knob));
         }
     };
+    
+    // Every field ends at the same x; the space after it holds Browse (or nothing)
+    const int kTailWidth = 120;
+    
+    QHBoxLayout *withTail(QWidget *field, QWidget *tail = nullptr)
+    {
+        if (!tail)
+            tail = new QWidget;
+        tail->setFixedWidth(kTailWidth);
+        auto *row = new QHBoxLayout;
+        row->setSpacing(12);
+        row->addWidget(field, 1);
+        row->addWidget(tail);
+        return row;
+    }
     
     // Fixed-width label column so every field starts at the same x
     QLabel *rowLabel(const QString &text)
@@ -246,7 +262,7 @@ void PanePage::text(const QString &key, const QString &label, const QString &hin
 {
     auto *edit = new QLineEdit(m_values.value(key).toString());
     edit->setPlaceholderText(hint);
-    m_form->addRow(rowLabel(label), edit);
+    m_form->addRow(rowLabel(label), withTail(edit));
     addRow({edit});
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->text().trimmed()); });
 }
@@ -258,10 +274,23 @@ void PanePage::path(const QString &key, const QString &label, bool directory,
     auto *edit = new QLineEdit(m_values.value(key).toString());
     edit->setPlaceholderText(hint);
     auto *browse = new QPushButton("Browse");
-    auto *row = new QHBoxLayout;
-    row->addWidget(edit, 1);
-    row->addWidget(browse);
-    m_form->addRow(rowLabel(label), row);
+    // Image fields get a thumbnail above, so it is in view when the field has focus
+    if (filter.startsWith("Images")) {
+        auto *thumb = new QLabel;
+        thumb->setFixedHeight(160);
+        m_form->addRow(rowLabel(QString()), thumb);
+        auto show = [thumb](const QString &file) {
+            const QPixmap image(Launcher::expandHome(file.trimmed()));
+            if (image.isNull())
+                thumb->setText("No preview");
+            else
+                thumb->setPixmap(image.scaled(480, 160, Qt::KeepAspectRatio,
+                                              Qt::SmoothTransformation));
+        };
+        show(edit->text());
+        connect(edit, &QLineEdit::textChanged, thumb, show);
+    }
+    m_form->addRow(rowLabel(label), withTail(edit, browse));
     addRow({edit, browse});
     connect(browse, &QPushButton::clicked, this, [this, edit, label, directory, filter] {
         const QString start = QFileInfo(edit->text()).absolutePath();
@@ -279,7 +308,7 @@ void PanePage::secret(const QString &key, const QString &label)
 {
     auto *edit = new QLineEdit(m_values.value(key).toString());
     edit->setEchoMode(QLineEdit::Password);
-    m_form->addRow(rowLabel(label), edit);
+    m_form->addRow(rowLabel(label), withTail(edit));
     addRow({edit});
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->text().trimmed()); });
 }
@@ -289,7 +318,7 @@ QLabel *PanePage::status(const QString &label, const QString &text)
 {
     auto *value = new QLabel(text);
     value->setWordWrap(true);
-    m_form->addRow(rowLabel(label), value);
+    m_form->addRow(rowLabel(label), withTail(value));
     return value;
 }
 
@@ -300,7 +329,7 @@ QLineEdit *PanePage::field(const QString &label, const QString &hint, bool hidde
     edit->setPlaceholderText(hint);
     if (hidden)
         edit->setEchoMode(QLineEdit::Password);
-    m_form->addRow(rowLabel(label), edit);
+    m_form->addRow(rowLabel(label), withTail(edit));
     addRow({edit});
     return edit;
 }
@@ -310,7 +339,7 @@ QPushButton *PanePage::button(const QString &label)
 {
     auto *action = new QPushButton(label);
     action->setObjectName("rowButton");
-    m_form->addRow(action);
+    m_form->addRow(withTail(action));
     addRow({action});
     return action;
 }
@@ -320,7 +349,7 @@ void PanePage::check(const QString &key, const QString &label)
 {
     auto *box = new SwitchRow(label);
     box->setChecked(m_values.value(key).toBool());
-    m_form->addRow(box);
+    m_form->addRow(withTail(box));
     addRow({box});
     m_readers.push_back([key, box](QJsonObject &o) { o.insert(key, box->isChecked()); });
 }
@@ -333,7 +362,7 @@ void PanePage::choice(const QString &key, const QString &label,
     for (const auto &item : items)
         combo->addItem(item.first, item.second);
     combo->setCurrentIndex(qMax(0, combo->findData(m_values.value(key).toString())));
-    m_form->addRow(rowLabel(label), combo);
+    m_form->addRow(rowLabel(label), withTail(combo));
     addRow({combo});
     m_readers.push_back(
         [key, combo](QJsonObject &o) { o.insert(key, combo->currentData().toString()); });
@@ -352,7 +381,7 @@ void PanePage::multiline(const QString &key, const QString &label, const QString
     edit->setPlaceholderText(hint);
     edit->setTabChangesFocus(true);
     edit->setMinimumHeight(180);
-    m_form->addRow(rowLabel(label), edit);
+    m_form->addRow(rowLabel(label), withTail(edit));
     addRow({edit});
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->toPlainText()); });
 }
@@ -364,7 +393,7 @@ void PanePage::preview(const QString &label, std::function<QString(const QJsonOb
     view->setReadOnly(true);
     view->setMinimumHeight(260);
     view->setTabChangesFocus(true);
-    m_form->addRow(rowLabel(label), view);
+    m_form->addRow(rowLabel(label), withTail(view));
     addRow({view});
     m_refreshers.push_back([this, view, make] { view->setPlainText(make(values())); });
 }
@@ -758,7 +787,7 @@ PanePage *makeGamePage(const QJsonObject &settings, const QJsonObject &game)
                   {{"Default", ""}, {"run", "run"},
                   {"runinprefix", "runinprefix"}});
         for (const char *group : kOptionGroups) {
-            p->pane(group);
+            p->pane("      " + QString(group));
             addProtonOptions(p, group, true);
         }
     }

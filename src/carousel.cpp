@@ -66,8 +66,8 @@ QImage renderBackdrop(const QString &path, const QSize &size)
     return out;
 }
 
-// Keycap hint bar
-void drawKeyHints(QPainter &p, const QPointF &bottomRight, qreal maxWidth, int textSize)
+// Keycap hint bar (anchored at its bottom center)
+void drawKeyHints(QPainter &p, const QPointF &bottomCenter, qreal maxWidth, int textSize)
 {
     static const QList<QPair<QString, QString>> hints = {
         {"Arrows", "Move"}, {"Enter", "Select"}, {"Space", "Options"}, {"Esc", "Back"}};
@@ -90,11 +90,11 @@ void drawKeyHints(QPainter &p, const QPointF &bottomRight, qreal maxWidth, int t
     for (const auto &h : hints)
         total += capWidth(h.first) + inner + labels.horizontalAdvance(h.second);
 
-    p.translate(bottomRight);
+    p.translate(bottomCenter);
     const qreal scale = qMin(1.0, maxWidth / total);
     p.scale(scale, scale);
 
-    const QRectF bar(-total, -cap - 2 * pad, total, cap + 2 * pad);
+    const QRectF bar(-total / 2, -cap - 2 * pad, total, cap + 2 * pad);
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(10, 14, 20, 180));
     p.drawRoundedRect(bar, bar.height() / 2, bar.height() / 2);
@@ -304,6 +304,14 @@ void Carousel::updateRing()
 // Activation events reach the top-level window, not its children, so watch the window itself
 void Carousel::showEvent(QShowEvent *)
 {
+    if (!m_hintsStarted) {
+        m_hintsStarted = true;
+        QTimer::singleShot(10000, this, [this] {
+            m_hintsOn = false;
+            m_hints = QPixmap();
+            update();
+        });
+    }
     if (window() != m_watched) {
         if (m_watched)
             m_watched->removeEventFilter(this);
@@ -430,21 +438,21 @@ QPixmap Carousel::selectedImage()
 // Portrait card size
 QSizeF Carousel::portraitSize() const
 {
-    const qreal h = height() * 0.34;
+    const qreal h = height() * 0.26;
     return QSizeF(h * 600.0 / 900.0, h);
 }
 
 // Landscape card size
 QSizeF Carousel::landscapeSize() const
 {
-    const qreal h = height() * 0.34;
+    const qreal h = height() * 0.26;
     return QSizeF(h * 920.0 / 430.0, h);
 }
 
 // Logo area size
 QSizeF Carousel::logoSize() const
 {
-    return QSizeF(width() * 0.34, height() * 0.28);
+    return QSizeF(width() * 0.28, height() * 0.22);
 }
 
 // Everything that moves during a slide: the cards, their selection ring, the name and
@@ -452,15 +460,15 @@ QSizeF Carousel::logoSize() const
 // hints from being redrawn on every frame.
 QRect Carousel::cardStrip() const
 {
-    const int top = int(height() * 0.48) - 8;
-    const int bottom = int(height() * 0.48 + portraitSize().height() + height() * 0.12);
+    const int top = int(height() * 0.60) - 8;
+    const int bottom = int(height() * 0.60 + portraitSize().height() + height() * 0.12);
     return QRect(0, top, width(), bottom - top).intersected(rect());
 }
 
 // Logo band (the logo fade is the only thing animating there)
 QRect Carousel::logoRect() const
 {
-    return QRectF(QPointF(width() * 0.06, height() * 0.14), logoSize())
+    return QRectF(QPointF(width() * 0.06, height() * 0.25), logoSize())
         .toAlignedRect().adjusted(-2, -2, 2, 2);
 }
 
@@ -478,7 +486,7 @@ const QPixmap &Carousel::keyHints(qreal maxWidth, int textSize)
         QPainter q(&pm);
         q.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
         q.setFont(font());
-        drawKeyHints(q, QPointF(logical.width(), logical.height() - 1), maxWidth, textSize);
+        drawKeyHints(q, QPointF(logical.width() / 2.0, logical.height() - 1), maxWidth, textSize);
         q.end();
         m_hints = pm;
         m_hintsKey = key;
@@ -512,7 +520,7 @@ QRectF Carousel::cardRect(int index) const
     auto snap = [dpr](qreal v) { return std::round(v * dpr) / dpr; };
     const qreal left = width() * 0.06 + leftOf(index) - m_pos * step;
     const qreal right = left + portrait.width() + extra * focus;
-    const qreal top = snap(height() * 0.48);
+    const qreal top = snap(height() * 0.60);
     return QRectF(QPointF(snap(left), top),
                   QPointF(snap(right), top + snap(portrait.height())));
 }
@@ -601,7 +609,7 @@ void Carousel::paintEvent(QPaintEvent *)
     const QJsonObject &game = m_games.at(m_current);
     const QString name = game.value("name").toString();
 
-    const QRectF logoArea(QPointF(margin, height() * 0.14), logoSize());
+    const QRectF logoArea(QPointF(margin, height() * 0.25), logoSize());
     p.setOpacity(m_intro);
     const QString logoPath = game.value("logo").toString();
     const QPixmap logo = art(logoPath, logoSize(), false);
@@ -732,11 +740,13 @@ void Carousel::paintEvent(QPaintEvent *)
     p.setPen(QColor(180, 195, 212));
     p.drawText(nameLine.translated(0, lineHeight + 2), Qt::AlignLeft | Qt::AlignTop, played);
     p.setFont(font);
-    const qreal hintsWidth = width() - 2 * margin;
-    const QPixmap &hints = keyHints(hintsWidth, qMax(12, height() / 60));
-    p.drawPixmap(QPointF(width() - margin - hints.width() / hints.devicePixelRatio(),
-                         height() - 20 - (hints.height() / hints.devicePixelRatio() - 1)),
-                 hints);
+    // Key hints: top center, shown for the first 10 seconds only
+    if (m_hintsOn) {
+        const qreal hintsWidth = width() - 2 * margin;
+        const QPixmap &hints = keyHints(hintsWidth, qMax(12, height() / 60));
+        p.drawPixmap(QPointF((width() - hints.width() / hints.devicePixelRatio()) / 2.0, 8),
+                     hints);
+    }
 }
 
 // Card under pointer

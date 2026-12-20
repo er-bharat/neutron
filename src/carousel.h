@@ -84,6 +84,8 @@ private:
     QList<QJsonObject> m_games;
     QHash<qint64, QPixmap> m_gray;
     QPixmap m_hints;
+    bool m_hintsOn = true;
+    bool m_hintsStarted = false;
     QString m_hintsKey;
     QPixmap gray(const QPixmap &pm);
     int m_current = 0;

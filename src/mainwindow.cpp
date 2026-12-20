@@ -101,7 +101,7 @@ QPushButton *iconButton(Glyph glyph, const QString &tip)
     button->setCursor(Qt::PointingHandCursor);
     button->setFocusPolicy(Qt::NoFocus);
     button->setStyleSheet(
-        "QPushButton { background: rgba(14,20,27,170); border: 2px solid rgba(255,255,255,35);"
+        "QPushButton { background: rgba(14,20,27,170); border: 2px solid transparent;"
         " border-radius: 26px; padding: 0; }"
         "QPushButton:hover { background: #1a9fff; border-color: #66c0ff; }"
         "QPushButton:pressed { background: #1478c4; }"
@@ -201,12 +201,13 @@ MainWindow::MainWindow()
     bar->setContentsMargins(40, 24, 40, 0);
     m_status = new QLabel;
     auto *clock = new QLabel(QTime::currentTime().toString("HH:mm"));
-    clock->setStyleSheet("font-weight: bold;");
+    clock->setStyleSheet("font-weight: bold; font-size: 26px;");
     auto *search = iconButton(Glyph::Search, "Search");
     auto *add = iconButton(Glyph::Add, "Add games");
     auto *settings = iconButton(Glyph::Settings, "Settings");
     auto *quit = iconButton(Glyph::Power, "Power");
-    bar->addWidget(m_status, 1);
+    m_status->setAlignment(Qt::AlignCenter);
+    m_status->setFixedHeight(28);
     bar->setSpacing(14);
     m_search = new QLineEdit;
     m_search->setPlaceholderText("Search games");
@@ -227,15 +228,20 @@ MainWindow::MainWindow()
     bar->addWidget(clock);
     layout->addLayout(bar);
     for (QHBoxLayout **row : {&m_categoryBar, &m_systemBar}) {
+        const bool top = row == &m_categoryBar;
         auto *holder = new QWidget;
-        holder->setFixedHeight(42);
+        holder->setFixedHeight(top ? 52 : 42);
         *row = new QHBoxLayout(holder);
-        (*row)->setContentsMargins(40, 4, 40, 0);
+        (*row)->setContentsMargins(top ? 0 : 40, top ? 0 : 4, top ? 0 : 40, 0);
         (*row)->setSpacing(8);
-        layout->addWidget(holder);
+        if (top)
+            bar->insertWidget(0, holder, 1); // category tabs: top left, level with the toolbar
+        else
+            layout->addWidget(holder);
     }
     m_carousel = new Carousel;
     layout->addWidget(m_carousel, 1);
+    layout->addWidget(m_status); // game log messages: bottom center
     m_stack->addWidget(m_home);
 
     m_searchSlide = new QVariantAnimation(this);
