@@ -306,6 +306,10 @@ void Carousel::updateRing()
     if (m_games.isEmpty())
         return;
     const QRect card = cardRect(m_current).toAlignedRect();
+    if (m_glow.state() == QAbstractAnimation::Running || (m_glowAngle > 0.0 && m_glowAngle < 360.0)) {
+        update(card.adjusted(-16, -16, 16, 16)); // the card itself pulses during a lap
+        return;
+    }
     update(QRegion(card.adjusted(-16, -16, 16, 16)) - QRegion(card.adjusted(3, 3, -3, -3)));
 }
 
@@ -650,12 +654,24 @@ void Carousel::paintEvent(QPaintEvent *)
     font.setBold(true);
     p.setFont(font);
 
+    // Pulse: while the border arc travels round, the focused card dips in size and returns
+    const bool lapping = m_glow.state() == QAbstractAnimation::Running;
+    const qreal pulse = lapping ? std::sin(M_PI * qBound(0.0, m_glowAngle / 360.0, 1.0)) : 0.0;
+    const qreal cardScale = 1.0 - 0.05 * pulse;
+    auto pulsed = [cardScale](const QRectF &q) {
+        const QPointF mid = q.center();
+        const QSizeF s = q.size() * cardScale;
+        return QRectF(QPointF(mid.x() - s.width() / 2.0, mid.y() - s.height() / 2.0), s);
+    };
+
     for (int i = 0; i < m_games.size(); ++i) {
-        const QRectF r = cardRect(i);
+        QRectF r = cardRect(i);
         if (r.right() < 0)
             continue;
         if (r.left() > width())
             break;
+        if (i == m_current)
+            r = pulsed(r);
 
         const QJsonObject &g = m_games.at(i);
         const qreal focus = qMax(0.0, 1.0 - std::abs(i - m_pos));
@@ -723,7 +739,7 @@ void Carousel::paintEvent(QPaintEvent *)
     // width of the border, fading out behind its head.
     const QRectF sel = cardRect(m_current);
     {
-        const QRectF ring = sel.adjusted(-3, -3, 3, 3);
+        const QRectF ring = pulsed(sel).adjusted(-3, -3, 3, 3);
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(Qt::white, 3));
         p.drawRoundedRect(ring, 10, 10);

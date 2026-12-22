@@ -6,7 +6,8 @@
 #include <functional>
 #include <vector>
 
-class QFormLayout;
+class QFrame;
+class QVBoxLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -41,10 +42,18 @@ public:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void paintEvent(QPaintEvent *) override;
+    void resizeEvent(QResizeEvent *) override;
 
 private:
     using Row = QList<QWidget *>;
     void addRow(const Row &row);
+    QFrame *addSetting(QWidget *label, QLayout *control, bool plain = false,
+                       Qt::Alignment labelAlign = Qt::AlignVCenter);
+    void addToPane(QWidget *w);
+    void applyScale();
+    void updateCrumb();
+    void updateLegend(QWidget *focused);
     void focusList();
     void focusRow(int row);
     void switchPane(int step);
@@ -58,7 +67,11 @@ private:
     QJsonObject m_values;
     QListWidget *m_list;
     QStackedWidget *m_stack;
-    QFormLayout *m_form = nullptr;
+    QVBoxLayout *m_form = nullptr;
+    QVBoxLayout *m_root = nullptr;
+    QLabel *m_crumb = nullptr;
+    QLabel *m_legend = nullptr;
+    qreal m_scale = 0.0;
     std::vector<std::function<void(QJsonObject &)>> m_readers;
     std::vector<std::function<void()>> m_refreshers;
 };

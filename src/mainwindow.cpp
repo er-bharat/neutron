@@ -659,9 +659,19 @@ void MainWindow::stopTracking()
 }
 
 // Sort menu
-// Opens a menu centred in the window
-static QAction *popupCentered(QMenu &menu, const QWidget *window)
+// Font size of the card menu (four items sharing the card's height), reused by the other menus
+static int menuFontPx(int cardHeight)
 {
+    const int itemHeight = qMax(24, (cardHeight - 3) / 4);
+    return qBound(13, itemHeight * 4 / 10, 28);
+}
+
+// Opens a menu centred in the window, in the same font size as the card menu
+static QAction *popupCentered(QMenu &menu, const QWidget *window, int fontPx)
+{
+    QFont font = menu.font();
+    font.setPixelSize(fontPx);
+    menu.setFont(font);
     menu.ensurePolished();
     const QSize size = menu.sizeHint();
     return menu.exec(window->mapToGlobal(window->rect().center() - QPoint(size.width() / 2,
@@ -682,7 +692,7 @@ void MainWindow::openSortMenu()
         if (mode.first == current)
             menu.setActiveAction(action);
     }
-    if (QAction *chosen = popupCentered(menu, this)) {
+    if (QAction *chosen = popupCentered(menu, this, menuFontPx(m_carousel->selectedCard().height()))) {
         m_store.settings.insert("sort", chosen->data().toString());
         persist();
         refresh(selectedIndex());
@@ -742,7 +752,7 @@ void MainWindow::openPowerMenu(QWidget *anchor)
     QAction *reboot = menu.addAction("Reboot");
     menu.setActiveAction(quit);
     Q_UNUSED(anchor);
-    QAction *chosen = popupCentered(menu, this);
+    QAction *chosen = popupCentered(menu, this, menuFontPx(m_carousel->selectedCard().height()));
     if (chosen == quit)
         runPowerAction("quit");
     else if (chosen == off)
@@ -1131,7 +1141,7 @@ void MainWindow::addGames()
     QAction *program = menu.addAction("Linux program or AppImage");
     QAction *command = menu.addAction("Custom command");
     menu.setActiveAction(windows);
-    QAction *chosen = popupCentered(menu, this);
+    QAction *chosen = popupCentered(menu, this, menuFontPx(m_carousel->selectedCard().height()));
 
     if (chosen == windows) {
         const QStringList files = QFileDialog::getOpenFileNames(
@@ -1463,7 +1473,7 @@ static QAction *popupFilling(QMenu &menu, const QRect &area)
         "QMenu::item { min-height: %2px; padding: 0px 16px; font-size: %3px; }"
         "QMenu::item:selected { background: rgba(255, 255, 255, 45); }"
         "QMenu::separator { height: %4px; background: rgba(255, 255, 255, 45); margin: 0px; }")
-                           .arg(border).arg(itemHeight).arg(qBound(13, itemHeight * 4 / 10, 28))
+                           .arg(border).arg(itemHeight).arg(menuFontPx(itemHeight * 4 + 3))
                            .arg(sepHeight));
     menu.ensurePolished();
     menu.setFixedSize(area.size());
