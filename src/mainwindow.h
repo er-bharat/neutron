@@ -17,6 +17,7 @@ class PanePage;
 class StartupVideo;
 class QHBoxLayout;
 class QLabel;
+class Toast;
 class QLineEdit;
 class QPushButton;
 class QVariantAnimation;
@@ -46,7 +47,7 @@ private:
     QRect cardArea() const;
     QRectF logoSpot() const;
     void closeOverlay();
-    void showMenu(int index, QPoint pos);
+    void showMenu(int index, QRect area);
     void showPage(PanePage *page);
     void closePage();
     void refresh(int select);
@@ -87,7 +88,7 @@ private:
     QWidget *m_home;
     Carousel *m_carousel;
     LaunchOverlay *m_overlay;
-    QLabel *m_status;
+    Toast *m_status;
     QProcess *m_process = nullptr;
     QString m_runningId;
     QString m_playId;

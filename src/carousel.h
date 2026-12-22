@@ -49,7 +49,7 @@ public:
     std::function<void(int)> onSelected;
     std::function<void()> onMove;
     std::function<void(int)> onActivated;
-    std::function<void(int, QPoint)> onMenu;
+    std::function<void(int, QRect)> onMenu; // game, right half of its card (global)
     // Arrow, Enter keys offered first to the window (toolbar and tab rows); true = handled
     std::function<bool(int)> onNavKey;
     QString emptyText;

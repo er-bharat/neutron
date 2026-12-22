@@ -214,6 +214,14 @@ void Backdrop::paintEvent(QPaintEvent *)
         p.setOpacity(m_mix);
         p.drawPixmap(rect(), m_to);
     }
+
+    // Soft shadow along the left edge so the logo, tabs and cards stay readable on bright art
+    p.setOpacity(1.0);
+    QLinearGradient shade(0, 0, width() * 0.55, 0);
+    shade.setColorAt(0.0, QColor(0, 0, 0, 150));
+    shade.setColorAt(0.45, QColor(0, 0, 0, 70));
+    shade.setColorAt(1.0, QColor(0, 0, 0, 0));
+    p.fillRect(rect(), shade);
 }
 
 // Carousel setup
@@ -653,8 +661,13 @@ void Carousel::paintEvent(QPaintEvent *)
         const qreal focus = qMax(0.0, 1.0 - std::abs(i - m_pos));
         QPainterPath clip;
         clip.addRoundedRect(r, 8, 8);
+        // Cards fade out progressively towards the right edge
+        const qreal fadeFrom = width() * 0.45;
+        const qreal x = qBound(0.0, (r.center().x() - fadeFrom) / (width() - fadeFrom), 1.0);
+        const qreal fade = 1.0 - 0.85 * x * x * (3.0 - 2.0 * x); // smoothstep
         p.save();
         p.setClipPath(clip);
+        p.setOpacity(fade);
         p.fillRect(r, QColor(35, 46, 60));
 
         const QString tallPath = g.value("portrait").toString();
@@ -670,9 +683,9 @@ void Carousel::paintEvent(QPaintEvent *)
         if (focus < 1.0)
             drawStable(p, r, first, dpr);
         if (focus > 0.0) {
-            p.setOpacity(focus);
+            p.setOpacity(fade * focus);
             drawStable(p, r, second, dpr);
-            p.setOpacity(1.0);
+            p.setOpacity(fade);
         }
 
         if (tallPath.isEmpty() && widePath.isEmpty()) {
@@ -773,8 +786,13 @@ int Carousel::hit(const QPointF &p) const
 // Card menu request
 void Carousel::openMenu(int index, QPoint globalPos)
 {
-    if (onMenu && index >= 0 && index < m_games.size())
-        onMenu(index, globalPos);
+    Q_UNUSED(globalPos); // the menu always covers the right half of the card
+    if (onMenu && index >= 0 && index < m_games.size()) {
+        const QRect r = cardRect(index).toAlignedRect();
+        const QRect half(r.center().x(), r.top(), r.width() - (r.center().x() - r.left()),
+                         r.height());
+        onMenu(index, QRect(mapToGlobal(half.topLeft()), half.size()));
+    }
 }
 
 // Home screen keys: arrows, Enter (Esc is handled by the window)
@@ -812,8 +830,11 @@ void Carousel::mousePressEvent(QMouseEvent *e)
     const int i = hit(e->position());
     if (i < 0)
         return;
+    // Right click only opens the menu on the focused card; on any other card it just focuses
+    // it, because the menu would otherwise open while the cards are still sliding
+    const bool focused = i == m_current;
     select(i);
-    if (e->button() == Qt::RightButton)
+    if (e->button() == Qt::RightButton && focused)
         openMenu(i, e->globalPosition().toPoint());
 }
 

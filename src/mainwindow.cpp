@@ -18,6 +18,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
+#include <QScreen>
 #include <QMessageBox>
 #include <QAbstractButton>
 #include <QPainter>
@@ -179,6 +180,98 @@ const QList<QPair<QString, QString>> &sortModes()
 }
 
 // Home screen construction
+// Status message that slides in from the right, stays a few seconds, then slides away
+class Toast : public QLabel {
+public:
+    explicit Toast(QWidget *parent) : QLabel(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAlignment(Qt::AlignCenter);
+        setWordWrap(true);
+        setStyleSheet("background: rgba(20, 24, 30, 230); color: white;"
+                      "border: 1px solid rgba(255, 255, 255, 40); border-radius: 18px;"
+                      "padding: 8px 22px; font-size: 15px;");
+        hide();
+        parent->installEventFilter(this);
+        connect(&m_slide, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+            m_t = v.toReal();
+            place();
+        });
+        connect(&m_slide, &QVariantAnimation::finished, this, [this] {
+            if (m_out) {
+                hide();
+                QLabel::clear();
+            }
+        });
+        m_timer.setSingleShot(true);
+        m_timer.setInterval(4500);
+        connect(&m_timer, &QTimer::timeout, this, [this] { slide(false); });
+    }
+
+    // Same names as QLabel, so callers need no changes
+    void setText(const QString &text)
+    {
+        if (text.isEmpty()) {
+            clear();
+            return;
+        }
+        QLabel::setText(text);
+        m_timer.start();
+        if (!isVisible() || m_out)
+            slide(true);
+        else
+            place();
+        raise();
+    }
+    void clear()
+    {
+        if (isVisible() && !m_out) {
+            m_timer.stop();
+            slide(false);
+        }
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == parentWidget() && event->type() == QEvent::Resize && isVisible())
+            place();
+        return QLabel::eventFilter(watched, event);
+    }
+
+private:
+    void slide(bool in)
+    {
+        m_out = !in;
+        m_slide.stop();
+        if (in) {
+            place();
+            show();
+            raise();
+        }
+        m_slide.setEasingCurve(in ? QEasingCurve::OutBack : QEasingCurve::InCubic);
+        m_slide.setDuration(in ? 420 : 260);
+        m_slide.setStartValue(m_t);
+        m_slide.setEndValue(in ? 1.0 : 0.0);
+        m_slide.start();
+    }
+    void place()
+    {
+        const QWidget *host = parentWidget();
+        setMaximumWidth(int(host->width() * 0.4));
+        adjustSize();
+        // Slides in from the right edge and rests at the bottom right
+        const int rest = host->width() - width() - 40;
+        const int hidden = host->width() + 4;
+        move(int(hidden + (rest - hidden) * m_t), host->height() - height() - 28);
+    }
+
+    QVariantAnimation m_slide;
+    QTimer m_timer;
+    qreal m_t = 0.0;
+    bool m_out = true;
+};
+
 MainWindow::MainWindow()
 {
     setWindowTitle("umu Big Picture");
@@ -188,6 +281,7 @@ MainWindow::MainWindow()
     m_sounds->configure(m_store.settings);
 
     m_backdrop = new Backdrop;
+    m_status = new Toast(m_backdrop);
     setCentralWidget(m_backdrop);
     auto *outer = new QVBoxLayout(m_backdrop);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -199,15 +293,12 @@ MainWindow::MainWindow()
     layout->setContentsMargins(0, 0, 0, 0);
     auto *bar = new QHBoxLayout;
     bar->setContentsMargins(40, 24, 40, 0);
-    m_status = new QLabel;
     auto *clock = new QLabel(QTime::currentTime().toString("HH:mm"));
     clock->setStyleSheet("font-weight: bold; font-size: 26px;");
     auto *search = iconButton(Glyph::Search, "Search");
     auto *add = iconButton(Glyph::Add, "Add games");
     auto *settings = iconButton(Glyph::Settings, "Settings");
     auto *quit = iconButton(Glyph::Power, "Power");
-    m_status->setAlignment(Qt::AlignCenter);
-    m_status->setFixedHeight(28);
     bar->setSpacing(14);
     m_search = new QLineEdit;
     m_search->setPlaceholderText("Search games");
@@ -241,7 +332,6 @@ MainWindow::MainWindow()
     }
     m_carousel = new Carousel;
     layout->addWidget(m_carousel, 1);
-    layout->addWidget(m_status); // game log messages: bottom center
     m_stack->addWidget(m_home);
 
     m_searchSlide = new QVariantAnimation(this);
@@ -312,7 +402,7 @@ MainWindow::MainWindow()
         QTimer::singleShot(0, this, [this, button] { padPressed(button); });
     };
     m_carousel->onActivated = [this](int i) { play(m_visible.at(i)); };
-    m_carousel->onMenu = [this](int i, QPoint p) { showMenu(m_visible.at(i), p); };
+    m_carousel->onMenu = [this](int i, QRect area) { showMenu(m_visible.at(i), area); };
     m_carousel->onSelected = [this](int i) {
         m_backdrop->setImage(
             i < 0 ? QString() : m_store.games.at(m_visible.at(i)).value("hero").toString());
@@ -569,6 +659,15 @@ void MainWindow::stopTracking()
 }
 
 // Sort menu
+// Opens a menu centred in the window
+static QAction *popupCentered(QMenu &menu, const QWidget *window)
+{
+    menu.ensurePolished();
+    const QSize size = menu.sizeHint();
+    return menu.exec(window->mapToGlobal(window->rect().center() - QPoint(size.width() / 2,
+                                                                          size.height() / 2)));
+}
+
 void MainWindow::openSortMenu()
 {
     if (m_stack->currentWidget() != m_home)
@@ -583,8 +682,7 @@ void MainWindow::openSortMenu()
         if (mode.first == current)
             menu.setActiveAction(action);
     }
-    const QPoint below = m_sortButton->mapToGlobal(QPoint(0, m_sortButton->height() + 6));
-    if (QAction *chosen = menu.exec(below)) {
+    if (QAction *chosen = popupCentered(menu, this)) {
         m_store.settings.insert("sort", chosen->data().toString());
         persist();
         refresh(selectedIndex());
@@ -643,9 +741,8 @@ void MainWindow::openPowerMenu(QWidget *anchor)
     QAction *off = menu.addAction("Power off");
     QAction *reboot = menu.addAction("Reboot");
     menu.setActiveAction(quit);
-    const QPoint below = anchor->mapToGlobal(
-        QPoint(anchor->width() - menu.sizeHint().width(), anchor->height() + 6));
-    QAction *chosen = menu.exec(below);
+    Q_UNUSED(anchor);
+    QAction *chosen = popupCentered(menu, this);
     if (chosen == quit)
         runPowerAction("quit");
     else if (chosen == off)
@@ -1034,7 +1131,7 @@ void MainWindow::addGames()
     QAction *program = menu.addAction("Linux program or AppImage");
     QAction *command = menu.addAction("Custom command");
     menu.setActiveAction(windows);
-    QAction *chosen = menu.exec(mapToGlobal(rect().center() - QPoint(150, 120)));
+    QAction *chosen = popupCentered(menu, this);
 
     if (chosen == windows) {
         const QStringList files = QFileDialog::getOpenFileNames(
@@ -1350,7 +1447,30 @@ void MainWindow::remove(int index)
 }
 
 // Game context menu
-void MainWindow::showMenu(int index, QPoint pos)
+// Opens a menu that exactly fills `area` (global coordinates): items are stretched to share
+// the full width and height
+static QAction *popupFilling(QMenu &menu, const QRect &area)
+{
+    const int border = 1;
+    int items = 0, seps = 0;
+    for (const QAction *a : menu.actions())
+        a->isSeparator() ? ++seps : ++items;
+    const int sepHeight = 1;
+    const int itemHeight = qMax(24, (area.height() - 2 * border - seps * sepHeight) / qMax(1, items));
+    menu.setStyleSheet(QString(
+        "QMenu { background: rgb(24, 29, 36); color: white; padding: 0px;"
+        "        border: %1px solid rgba(255, 255, 255, 45); }"
+        "QMenu::item { min-height: %2px; padding: 0px 16px; font-size: %3px; }"
+        "QMenu::item:selected { background: rgba(255, 255, 255, 45); }"
+        "QMenu::separator { height: %4px; background: rgba(255, 255, 255, 45); margin: 0px; }")
+                           .arg(border).arg(itemHeight).arg(qBound(13, itemHeight * 4 / 10, 28))
+                           .arg(sepHeight));
+    menu.ensurePolished();
+    menu.setFixedSize(area.size());
+    return menu.exec(area.topLeft());
+}
+
+void MainWindow::showMenu(int index, QRect area)
 {
     QMenu menu(this);
     const bool isRunning =
@@ -1362,7 +1482,7 @@ void MainWindow::showMenu(int index, QPoint pos)
     QAction *removeAction = menu.addAction("Remove");
     menu.setActiveAction(playAction);
 
-    QAction *chosen = menu.exec(pos);
+    QAction *chosen = popupFilling(menu, area);
     if (chosen == playAction)
         isRunning ? stopGame() : play(index);
     else if (chosen == configureAction)
