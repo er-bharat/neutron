@@ -2,11 +2,13 @@
 #include "epic.h"
 #include "core.h"
 
+#include <cmath>
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -18,134 +20,281 @@
 #include <QProcess>
 #include <QDesktopServices>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QStandardPaths>
+#include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTimer>
 #include <QUrl>
 #include <QTextCursor>
 #include <QVBoxLayout>
 
 namespace {
-    
-    // Settings switch: the whole row is one control, label on the left, pill on the right
+
+    // The page scales with the window height (1080 = 1.0) so it reads from a sofa on a TV
+    qreal scaleOf(const QWidget *w)
+    {
+        for (; w; w = w->parentWidget()) {
+            const QVariant v = w->property("uiScale");
+            if (v.isValid())
+                return v.toReal();
+        }
+        return 1.0;
+    }
+    int px(const QWidget *w, int value) { return qRound(value * scaleOf(w)); }
+
+    // The row card a control sits in (it lights up while the control has focus)
+    QWidget *settingRowOf(QWidget *w)
+    {
+        for (; w; w = w->parentWidget())
+            if (w->objectName() == "settingRow")
+                return w;
+        return nullptr;
+    }
+
+    // Item data used by the category list
+    constexpr int kSubRole = Qt::UserRole + 1;    // indented sub-page
+    constexpr int kParentRole = Qt::UserRole + 2; // has sub-pages
+    constexpr int kOpenRole = Qt::UserRole + 3;   // sub-pages currently shown
+
+    // Settings switch: label on the left, pill on the right. The row card around it draws
+    // the focus highlight.
     class SwitchRow : public QCheckBox {
     public:
         explicit SwitchRow(const QString &text) : QCheckBox(text)
         {
             setCursor(Qt::PointingHandCursor);
-            setMinimumHeight(58);
         }
         QSize sizeHint() const override
         {
-            return QSize(QFontMetrics(font()).horizontalAdvance(text()) + 140, 58);
+            return QSize(QFontMetrics(font()).horizontalAdvance(text()) + px(this, 160),
+                         px(this, 40));
         }
-        QSize minimumSizeHint() const override { return QSize(220, 58); }
-        
+        QSize minimumSizeHint() const override { return QSize(px(this, 220), px(this, 40)); }
+
     protected:
-        // The whole row is the switch. The default only reacts over the label text, so clicking
-        // the pill or the empty space did nothing.
+        // The whole row is the switch, not just the label text
         bool hitButton(const QPoint &pos) const override { return rect().contains(pos); }
-        
+
         void paintEvent(QPaintEvent *) override
         {
             QPainter p(this);
             p.setRenderHint(QPainter::Antialiasing);
-            const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
-            p.setPen(QPen(hasFocus() ? QColor("#66c0ff") : QColor(255, 255, 255, 16), 2));
-            p.setBrush(hasFocus() ? QColor(26, 159, 255, 55) : QColor(10, 14, 20, 150));
-            p.drawRoundedRect(r, 12, 12);
-            
+            const qreal s = scaleOf(this);
             QFont f = font();
-            f.setPixelSize(18);
+            f.setPixelSize(qRound(19 * s));
             p.setFont(f);
-            p.setPen(QColor("#e8eef5"));
-            const QRectF textArea = r.adjusted(22, 0, -96, 0);
+            p.setPen(QColor("#d6e0ec"));
+            const QRectF textArea(0, 0, width() - 90 * s, height());
             p.drawText(textArea, Qt::AlignVCenter | Qt::AlignLeft,
                        QFontMetrics(f).elidedText(text(), Qt::ElideRight, int(textArea.width())));
-            
-            const QRectF pill(r.right() - 72, r.center().y() - 15, 54, 30);
+
+            const QRectF pill(width() - 62 * s, height() / 2.0 - 16 * s, 58 * s, 32 * s);
             p.setPen(Qt::NoPen);
             p.setBrush(isChecked() ? QColor("#1a9fff") : QColor("#3a4a5e"));
-            p.drawRoundedRect(pill, 15, 15);
-            const qreal knob = 24;
-            const qreal x = isChecked() ? pill.right() - knob - 3 : pill.left() + 3;
+            p.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
+            const qreal knob = 26 * s;
+            const qreal x = isChecked() ? pill.right() - knob - 3 * s : pill.left() + 3 * s;
             p.setBrush(Qt::white);
             p.drawEllipse(QRectF(x, pill.center().y() - knob / 2, knob, knob));
+            // On / Off next to the pill so the state never depends on colour alone
+            f.setPixelSize(qRound(14 * s));
+            f.setBold(true);
+            p.setFont(f);
+            p.setPen(isChecked() ? QColor("#8fd0ff") : QColor("#7d8fa3"));
+            p.drawText(QRectF(pill.left() - 44 * s, 0, 38 * s, height()),
+                       Qt::AlignVCenter | Qt::AlignRight, isChecked() ? "ON" : "OFF");
         }
     };
-    
+
+    // Category list rows: rounded highlight, brighter while the list has focus, indented
+    // sub-pages and an arrow on pages that have some
+    class CategoryDelegate : public QStyledItemDelegate {
+    public:
+        using QStyledItemDelegate::QStyledItemDelegate;
+
+        QSize sizeHint(const QStyleOptionViewItem &opt, const QModelIndex &idx) const override
+        {
+            return QSize(opt.rect.width(), px(opt.widget, idx.data(kSubRole).toBool() ? 46 : 58));
+        }
+
+        void paint(QPainter *p, const QStyleOptionViewItem &opt,
+                   const QModelIndex &idx) const override
+        {
+            const bool sub = idx.data(kSubRole).toBool();
+            const bool selected = opt.state & QStyle::State_Selected;
+            const bool focused = opt.widget && opt.widget->hasFocus();
+            const bool hover = opt.state & QStyle::State_MouseOver;
+            const qreal s = scaleOf(opt.widget);
+
+            p->save();
+            p->setRenderHint(QPainter::Antialiasing);
+            QRectF r = QRectF(opt.rect).adjusted(2 * s, 2 * s, -2 * s, -2 * s);
+            if (sub)
+                r.setLeft(r.left() + 26 * s);
+            const qreal radius = 12 * s;
+            p->setPen(Qt::NoPen);
+            if (selected && focused) {
+                QLinearGradient g(r.topLeft(), r.topRight());
+                g.setColorAt(0.0, QColor("#1a9fff"));
+                g.setColorAt(1.0, QColor("#3db4ff"));
+                p->setBrush(g);
+                p->drawRoundedRect(r, radius, radius);
+            } else if (selected) {
+                p->setBrush(QColor(26, 159, 255, 55));
+                p->drawRoundedRect(r, radius, radius);
+                p->setBrush(QColor("#1a9fff"));
+                p->drawRoundedRect(QRectF(r.left(), r.top() + 10 * s, 4 * s, r.height() - 20 * s),
+                                   2 * s, 2 * s);
+            } else if (hover) {
+                p->setBrush(QColor(255, 255, 255, 16));
+                p->drawRoundedRect(r, radius, radius);
+            }
+
+            QFont f = opt.font;
+            f.setPixelSize(qRound((sub ? 18 : 21) * s));
+            f.setWeight(sub ? QFont::Normal : QFont::DemiBold);
+            p->setFont(f);
+            p->setPen(selected && focused ? QColor(Qt::white)
+                      : sub ? QColor("#a9bacd") : QColor("#e8eef5"));
+            const QRectF textArea = r.adjusted(20 * s, 0, -36 * s, 0);
+            p->drawText(textArea, Qt::AlignVCenter | Qt::AlignLeft,
+                        QFontMetrics(f).elidedText(idx.data(Qt::DisplayRole).toString(),
+                                                   Qt::ElideRight, int(textArea.width())));
+            if (!sub && idx.data(kParentRole).toBool()) {
+                f.setPixelSize(qRound(22 * s));
+                p->setFont(f);
+                p->drawText(QRectF(r.right() - 34 * s, r.top(), 26 * s, r.height()),
+                            Qt::AlignCenter, idx.data(kOpenRole).toBool() ? "\u2304" : "\u203A");
+            }
+            p->restore();
+        }
+    };
+
     // Every field ends at the same x; the space after it holds Browse (or nothing)
-    const int kTailWidth = 120;
-    
     QHBoxLayout *withTail(QWidget *field, QWidget *tail = nullptr)
     {
         if (!tail)
             tail = new QWidget;
-        tail->setFixedWidth(kTailWidth);
+        tail->setFixedWidth(130);
         auto *row = new QHBoxLayout;
         row->setSpacing(12);
         row->addWidget(field, 1);
         row->addWidget(tail);
         return row;
     }
-    
-    // Fixed-width label column so every field starts at the same x
+
+    QHBoxLayout *alone(QWidget *w)
+    {
+        auto *row = new QHBoxLayout;
+        row->setContentsMargins(0, 0, 0, 0);
+        row->addWidget(w, 1);
+        return row;
+    }
+
+    // Label on the left of a row card
     QLabel *rowLabel(const QString &text)
     {
         auto *label = new QLabel(text);
         label->setObjectName("rowLabel");
         label->setWordWrap(true);
-        label->setFixedWidth(260);
+        label->setMinimumWidth(180);
         return label;
     }
-    
-    const char *kPageStyle =
-    "QLabel#heading { font-size: 38px; font-weight: 700; padding: 0 0 4px 4px; }"
-    "QLabel#rowLabel { color: #c4d1e0; font-size: 18px; }"
-    "QLabel#note { color: #8fa3b8; font-size: 15px; padding: 0 0 4px 0; }"
-    "QListWidget { background: rgba(10,14,20,200); border: 2px solid transparent;"
-    " border-radius: 16px; padding: 12px; outline: none; font-size: 21px; }"
-    "QListWidget:focus { border-color: #66c0ff; }"
-    "QListWidget::item { padding: 16px 20px; margin: 2px 0; border-radius: 12px; }"
-    "QListWidget::item:selected { background: #1a9fff; color: white; }"
-    "QScrollArea { background: rgba(20,28,38,215); border: none; border-radius: 16px; }"
-    "QLineEdit, QPlainTextEdit, QComboBox { background: rgba(10,14,20,230);"
-    " border: 2px solid #2b3a4d; border-radius: 12px; padding: 11px 16px; font-size: 18px;"
-    " selection-background-color: #1a9fff; }"
-    "QPlainTextEdit { font-family: monospace; font-size: 16px; }"
-    "QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus"
-    " { border-color: #66c0ff; background: rgba(14,24,36,245); }"
-    "QComboBox::drop-down { border: none; width: 38px; }"
-    "QComboBox QAbstractItemView { background: #1b2430; border: 1px solid #2b3a4d;"
-    " selection-background-color: #1a9fff; outline: none; padding: 6px; font-size: 18px; }"
-    "QPushButton { background: rgba(50,65,85,210); border: 2px solid transparent;"
-    " border-radius: 12px; padding: 11px 26px; font-size: 18px; }"
-    "QPushButton:hover { border-color: #3a8fd0; }"
-    "QPushButton:focus { border-color: #66c0ff; }"
-    "QPushButton:disabled { color: #6b7b8d; background: rgba(40,52,68,140); }"
-    "QPushButton#primary { background: #1a9fff; color: white; font-weight: 600; }"
-    "QPushButton#primary:focus { border-color: white; }"
-    "QPushButton#rowButton { text-align: left; padding: 14px 22px; }"
-    "QScrollBar:vertical { background: transparent; width: 14px; margin: 16px 4px; }"
-    "QScrollBar::handle:vertical { background: #3a4a5e; border-radius: 5px; min-height: 48px; }"
-    "QScrollBar::handle:vertical:hover { background: #4d6178; }"
-    "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-    "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }";
-    
+
+    // "@18" in the style sheet means 18 px at 1080p; it is scaled to the window
+    QString pageStyle(qreal scale)
+    {
+        static const char *base =
+            "QLabel#heading { font-size: @40; font-weight: 700; color: white; }"
+            "QLabel#crumb { font-size: @22; font-weight: 600; color: #66c0ff; }"
+            "QLabel#paneTitle { font-size: @26; font-weight: 700; color: white;"
+            " padding: @4 @6 @10 @6; }"
+            "QLabel#rowLabel { color: #d6e0ec; font-size: @19; }"
+            "QLabel#value { color: #9fb4c9; font-size: @18; }"
+            "QLabel#note { color: #8fa3b8; font-size: @16; padding: @2 @8 @8 @8; }"
+            "QLabel#legend { color: #9fb0c3; font-size: @16; }"
+            "QLabel#thumb { color: #6b7b8d; font-size: @16; }"
+            "QListWidget { background: rgba(10,14,20,205); border: @2 solid transparent;"
+            " border-radius: @18; padding: @10; outline: none; }"
+            "QListWidget:focus { border-color: rgba(102,192,255,150); }"
+            "QScrollArea { background: rgba(16,22,30,215); border: none; border-radius: @18; }"
+            "QFrame#settingRow { background: rgba(255,255,255,10); border: @2 solid transparent;"
+            " border-radius: @14; }"
+            "QFrame#settingRow:hover { background: rgba(255,255,255,18); }"
+            "QFrame#settingRow[active=\"true\"] { background: rgba(26,159,255,40);"
+            " border-color: #66c0ff; }"
+            "QFrame#settingRow[plain=\"true\"], QFrame#settingRow[plain=\"true\"]:hover,"
+            " QFrame#settingRow[plain=\"true\"][active=\"true\"] { background: transparent;"
+            " border-color: transparent; }"
+            "QLineEdit, QPlainTextEdit, QComboBox { background: rgba(8,12,18,235);"
+            " border: @2 solid #2b3a4d; border-radius: @12; padding: @10 @16; font-size: @18;"
+            " selection-background-color: #1a9fff; }"
+            "QPlainTextEdit { font-family: monospace; font-size: @16; }"
+            "QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus"
+            " { border-color: #66c0ff; background: rgba(12,22,34,250); }"
+            "QComboBox::drop-down { border: none; width: @38; }"
+            "QComboBox QAbstractItemView { background: #1b2430; border: 1px solid #2b3a4d;"
+            " selection-background-color: #1a9fff; outline: none; padding: @6; font-size: @18; }"
+            "QPushButton { background: rgba(50,65,85,215); border: @2 solid transparent;"
+            " border-radius: @12; padding: @10 @26; font-size: @18; color: #e8eef5; }"
+            "QPushButton:hover { border-color: #3a8fd0; }"
+            "QPushButton:focus { border-color: #66c0ff; background: rgba(62,82,108,235); }"
+            "QPushButton:disabled { color: #6b7b8d; background: rgba(40,52,68,140); }"
+            "QPushButton#primary { background: #1a9fff; color: white; font-weight: 600; }"
+            "QPushButton#primary:focus { border-color: white; }"
+            "QPushButton#rowButton { text-align: left; padding: @14 @22; }"
+            "QScrollBar:vertical { background: transparent; width: @14; margin: @16 @4; }"
+            "QScrollBar::handle:vertical { background: #3a4a5e; border-radius: @5;"
+            " min-height: @48; }"
+            "QScrollBar::handle:vertical:hover { background: #4d6178; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical"
+            " { background: transparent; }";
+        QString out = QString::fromLatin1(base);
+        static const QRegularExpression token("@(\\d+)");
+        QString result;
+        int last = 0;
+        auto it = token.globalMatch(out);
+        while (it.hasNext()) {
+            const QRegularExpressionMatch m = it.next();
+            result += out.mid(last, m.capturedStart() - last);
+            result += QString::number(qMax(1, qRound(m.captured(1).toInt() * scale))) + "px";
+            last = m.capturedEnd();
+        }
+        return result + out.mid(last);
+    }
+
     // Indented panes are sub-pages: shown only while their parent or a sibling is selected
     void showSubPanes(QListWidget *list)
     {
         QList<int> parents;
         for (int i = 0, parent = 0; i < list->count(); ++i) {
-            if (!list->item(i)->text().startsWith(' '))
+            if (!list->item(i)->data(kSubRole).toBool())
                 parent = i;
             parents << parent;
         }
         const int open = parents.value(list->currentRow(), -1);
-        for (int i = 0; i < list->count(); ++i)
-            list->item(i)->setHidden(parents.at(i) != i && parents.at(i) != open);
+        for (int i = 0; i < list->count(); ++i) {
+            QListWidgetItem *item = list->item(i);
+            const bool sub = item->data(kSubRole).toBool();
+            item->setHidden(sub && parents.at(i) != open);
+            item->setData(kParentRole, !sub && i + 1 < list->count()
+                                           && list->item(i + 1)->data(kSubRole).toBool());
+            item->setData(kOpenRole, !sub && open == i);
+        }
+        list->viewport()->update();
+    }
+
+    // Key caps in the bottom legend
+    QString cap(const QString &key)
+    {
+        return "<span style=\"background-color:#2b3a4d; color:#ffffff;\">&nbsp;" + key
+               + "&nbsp;</span>";
     }
 }
 
@@ -153,50 +302,67 @@ namespace {
 PanePage::PanePage(const QString &title, const QJsonObject &values, QWidget *parent)
 : QWidget(parent), m_values(values)
 {
-    auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(72, 48, 72, 40);
-    root->setSpacing(20);
-    
+    m_root = new QVBoxLayout(this);
+    m_root->setContentsMargins(96, 56, 96, 44);
+    m_root->setSpacing(22);
+
+    // Title, with the open category beside it
+    auto *header = new QHBoxLayout;
     auto *heading = new QLabel(title);
     heading->setObjectName("heading");
     heading->setTextFormat(Qt::PlainText);
-    root->addWidget(heading);
-    
+    m_crumb = new QLabel;
+    m_crumb->setObjectName("crumb");
+    m_crumb->setTextFormat(Qt::PlainText);
+    header->addWidget(heading);
+    header->addStretch();
+    header->addWidget(m_crumb, 0, Qt::AlignBottom);
+    m_root->addLayout(header);
+
     auto *body = new QHBoxLayout;
     body->setSpacing(24);
     m_list = new QListWidget;
-    m_list->setFixedWidth(300);
+    m_list->setFixedWidth(320);
+    m_list->setItemDelegate(new CategoryDelegate(m_list));
+    m_list->setMouseTracking(true);
+    m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_stack = new QStackedWidget;
     body->addWidget(m_list);
     body->addWidget(m_stack, 1);
-    root->addLayout(body, 1);
-    
-    auto *buttons = new QHBoxLayout;
-    buttons->setSpacing(14);
-    buttons->addStretch();
+    m_root->addLayout(body, 1);
+
+    // Footer: what the keys do right now on the left, Back and Save on the right
+    auto *footer = new QHBoxLayout;
+    footer->setSpacing(14);
+    m_legend = new QLabel;
+    m_legend->setObjectName("legend");
+    m_legend->setTextFormat(Qt::RichText);
+    footer->addWidget(m_legend, 1);
     auto *cancel = new QPushButton("Back");
     auto *save = new QPushButton("Save");
     save->setObjectName("primary");
-    cancel->setMinimumWidth(150);
-    save->setMinimumWidth(150);
+    cancel->setMinimumWidth(160);
+    save->setMinimumWidth(160);
     m_cancel = cancel;
     m_save = save;
     cancel->installEventFilter(this);
     save->installEventFilter(this);
     m_list->installEventFilter(this);
-    buttons->addWidget(cancel);
-    buttons->addWidget(save);
-    root->addLayout(buttons);
-    
-    setStyleSheet(QString::fromLatin1(kPageStyle));
-    
+    footer->addWidget(cancel);
+    footer->addWidget(save);
+    m_root->addLayout(footer);
+
+    applyScale();
+    updateLegend(m_list);
+
     connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
         m_stack->setCurrentIndex(row);
         showSubPanes(m_list);
+        updateCrumb();
         for (auto &refresh : m_refreshers)
             refresh();
     });
-    
+
     auto doSave = [this] { if (onSave) onSave(this->values()); };
     auto doCancel = [this] { if (onCancel) onCancel(); };
     connect(save, &QPushButton::clicked, this, doSave);
@@ -212,8 +378,107 @@ PanePage::PanePage(const QString &title, const QJsonObject &values, QWidget *par
     auto *ctrlS = new QShortcut(QKeySequence::Save, this);
     ctrlS->setContext(Qt::WidgetWithChildrenShortcut);
     connect(ctrlS, &QShortcut::activated, this, doSave);
-    
+
     setFocusProxy(m_list);
+}
+
+// Dim the backdrop behind the page so every row reads clearly
+void PanePage::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    QLinearGradient g(0, 0, 0, height());
+    g.setColorAt(0.0, QColor(5, 8, 13, 215));
+    g.setColorAt(1.0, QColor(5, 8, 13, 165));
+    p.fillRect(rect(), g);
+}
+
+void PanePage::resizeEvent(QResizeEvent *e)
+{
+    QWidget::resizeEvent(e);
+    applyScale();
+}
+
+// Sizes follow the window: 1.0 at 1080p, larger on 4K, smaller on 720p
+void PanePage::applyScale()
+{
+    const qreal wanted = height() > 0 ? qBound(0.8, height() / 1080.0, 2.2) : 1.0;
+    const qreal s = std::round(wanted * 20.0) / 20.0; // steps of 5%, avoids restyling on every pixel
+    // TV safe area: keep content away from the screen edges
+    const int sideMargin = qMax(48, int(width() * 0.05));
+    const int topMargin = qMax(32, int(height() * 0.05));
+    m_root->setContentsMargins(sideMargin, topMargin, sideMargin, int(topMargin * 0.8));
+    if (qFuzzyCompare(s, m_scale))
+        return;
+    m_scale = s;
+    setProperty("uiScale", s);
+    setStyleSheet(pageStyle(s));
+    m_list->setFixedWidth(qRound(320 * s));
+    m_cancel->setMinimumWidth(qRound(160 * s));
+    m_save->setMinimumWidth(qRound(160 * s));
+    for (QCheckBox *box : findChildren<QCheckBox *>())
+        box->updateGeometry();
+    m_list->doItemsLayout();
+}
+
+// "Proton  ›  Runtime" beside the page title
+void PanePage::updateCrumb()
+{
+    const int row = m_list->currentRow();
+    if (row < 0) {
+        m_crumb->clear();
+        return;
+    }
+    QString text = m_list->item(row)->text();
+    if (m_list->item(row)->data(kSubRole).toBool()) {
+        for (int i = row - 1; i >= 0; --i)
+            if (!m_list->item(i)->data(kSubRole).toBool()) {
+                text = m_list->item(i)->text() + "  \u203A  " + text;
+                break;
+            }
+    }
+    m_crumb->setText(text);
+}
+
+// What the keys do depends on where the focus is
+void PanePage::updateLegend(QWidget *focused)
+{
+    QString text;
+    const QString gap = "&nbsp;&nbsp;&nbsp;&nbsp;";
+    if (focused == m_list) {
+        text = cap("\u2191 \u2193") + " Category" + gap + cap("\u2192") + " / " + cap("Enter")
+               + " Open" + gap + cap("Esc") + " Back";
+    } else if (focused == m_cancel || focused == m_save) {
+        text = cap("\u2190 \u2192") + " Choose" + gap + cap("Enter") + " Confirm" + gap
+               + cap("\u2191") + " Settings";
+    } else {
+        text = cap("\u2191 \u2193") + " Move" + gap + cap("Enter") + " Edit / Toggle" + gap
+               + cap("\u2190") + " Categories" + gap + cap("PgUp") + cap("PgDn") + " Switch category"
+               + gap + cap("Esc") + " Categories";
+    }
+    m_legend->setText(text + gap + cap("Ctrl+S") + " Save");
+}
+
+// One setting: a card with the label on the left and the control on the right
+QFrame *PanePage::addSetting(QWidget *label, QLayout *control, bool plain, Qt::Alignment labelAlign)
+{
+    auto *row = new QFrame;
+    row->setObjectName("settingRow");
+    row->setProperty("plain", plain);
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(24, 12, 24, 12);
+    layout->setSpacing(28);
+    if (label)
+        layout->addWidget(label, 4, labelAlign);
+    control->setContentsMargins(0, 0, 0, 0);
+    layout->addLayout(control, label ? 6 : 1);
+    addToPane(row);
+    return row;
+}
+
+// New widgets go above the stretch that keeps the rows at the top
+void PanePage::addToPane(QWidget *w)
+{
+    m_form->insertWidget(m_form->count() - 1, w);
 }
 
 // Category pane
@@ -224,16 +489,19 @@ void PanePage::pane(const QString &name)
     auto *holderLayout = new QHBoxLayout(holder);
     holderLayout->setContentsMargins(0, 0, 0, 0);
     auto *content = new QWidget;
-    content->setMaximumWidth(1080);
-    m_form = new QFormLayout(content);
-    m_form->setContentsMargins(36, 32, 36, 32);
-    m_form->setRowWrapPolicy(QFormLayout::DontWrapRows);
-    m_form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    m_form->setVerticalSpacing(16);
-    m_form->setHorizontalSpacing(28);
-    m_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    content->setMaximumWidth(1240);
+    m_form = new QVBoxLayout(content);
+    m_form->setContentsMargins(32, 28, 32, 32);
+    m_form->setSpacing(10);
+    m_form->addStretch(1);
     holderLayout->addWidget(content, 100);
     holderLayout->addStretch(1);
+
+    auto *title = new QLabel(name.trimmed());
+    title->setObjectName("paneTitle");
+    title->setTextFormat(Qt::PlainText);
+    addToPane(title);
+
     auto *scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -242,10 +510,14 @@ void PanePage::pane(const QString &name)
     scroll->setFocusPolicy(Qt::NoFocus);
     m_scrolls.push_back(scroll);
     m_rows.emplace_back();
-    m_list->addItem(name);
+
+    auto *item = new QListWidgetItem(name.trimmed());
+    item->setData(kSubRole, name.startsWith(' ')); // leading spaces mark a sub-page
+    m_list->addItem(item);
     if (m_list->count() == 1)
         m_list->setCurrentRow(0);
     showSubPanes(m_list);
+    updateCrumb();
 }
 
 // Help text
@@ -254,7 +526,7 @@ void PanePage::note(const QString &text)
     auto *label = new QLabel(text);
     label->setWordWrap(true);
     label->setObjectName("note");
-    m_form->addRow(label);
+    addToPane(label);
 }
 
 // Text field
@@ -262,7 +534,7 @@ void PanePage::text(const QString &key, const QString &label, const QString &hin
 {
     auto *edit = new QLineEdit(m_values.value(key).toString());
     edit->setPlaceholderText(hint);
-    m_form->addRow(rowLabel(label), withTail(edit));
+    addSetting(rowLabel(label), withTail(edit));
     addRow({edit});
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->text().trimmed()); });
 }
@@ -277,8 +549,9 @@ void PanePage::path(const QString &key, const QString &label, bool directory,
     // Image fields get a thumbnail above, so it is in view when the field has focus
     if (filter.startsWith("Images")) {
         auto *thumb = new QLabel;
+        thumb->setObjectName("thumb");
         thumb->setFixedHeight(160);
-        m_form->addRow(rowLabel(QString()), thumb);
+        addSetting(rowLabel(QString()), alone(thumb), true);
         auto show = [thumb](const QString &file) {
             const QPixmap image(Launcher::expandHome(file.trimmed()));
             if (image.isNull())
@@ -290,7 +563,7 @@ void PanePage::path(const QString &key, const QString &label, bool directory,
         show(edit->text());
         connect(edit, &QLineEdit::textChanged, thumb, show);
     }
-    m_form->addRow(rowLabel(label), withTail(edit, browse));
+    addSetting(rowLabel(label), withTail(edit, browse));
     addRow({edit, browse});
     connect(browse, &QPushButton::clicked, this, [this, edit, label, directory, filter] {
         const QString start = QFileInfo(edit->text()).absolutePath();
@@ -308,7 +581,7 @@ void PanePage::secret(const QString &key, const QString &label)
 {
     auto *edit = new QLineEdit(m_values.value(key).toString());
     edit->setEchoMode(QLineEdit::Password);
-    m_form->addRow(rowLabel(label), withTail(edit));
+    addSetting(rowLabel(label), withTail(edit));
     addRow({edit});
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->text().trimmed()); });
 }
@@ -317,8 +590,9 @@ void PanePage::secret(const QString &key, const QString &label)
 QLabel *PanePage::status(const QString &label, const QString &text)
 {
     auto *value = new QLabel(text);
+    value->setObjectName("value");
     value->setWordWrap(true);
-    m_form->addRow(rowLabel(label), withTail(value));
+    addSetting(rowLabel(label), withTail(value), true);
     return value;
 }
 
@@ -329,7 +603,7 @@ QLineEdit *PanePage::field(const QString &label, const QString &hint, bool hidde
     edit->setPlaceholderText(hint);
     if (hidden)
         edit->setEchoMode(QLineEdit::Password);
-    m_form->addRow(rowLabel(label), withTail(edit));
+    addSetting(rowLabel(label), withTail(edit));
     addRow({edit});
     return edit;
 }
@@ -339,7 +613,7 @@ QPushButton *PanePage::button(const QString &label)
 {
     auto *action = new QPushButton(label);
     action->setObjectName("rowButton");
-    m_form->addRow(withTail(action));
+    addSetting(nullptr, alone(action), true);
     addRow({action});
     return action;
 }
@@ -349,7 +623,7 @@ void PanePage::check(const QString &key, const QString &label)
 {
     auto *box = new SwitchRow(label);
     box->setChecked(m_values.value(key).toBool());
-    m_form->addRow(withTail(box));
+    addSetting(nullptr, alone(box));
     addRow({box});
     m_readers.push_back([key, box](QJsonObject &o) { o.insert(key, box->isChecked()); });
 }
@@ -362,7 +636,7 @@ void PanePage::choice(const QString &key, const QString &label,
     for (const auto &item : items)
         combo->addItem(item.first, item.second);
     combo->setCurrentIndex(qMax(0, combo->findData(m_values.value(key).toString())));
-    m_form->addRow(rowLabel(label), withTail(combo));
+    addSetting(rowLabel(label), withTail(combo));
     addRow({combo});
     m_readers.push_back(
         [key, combo](QJsonObject &o) { o.insert(key, combo->currentData().toString()); });
@@ -381,7 +655,7 @@ void PanePage::multiline(const QString &key, const QString &label, const QString
     edit->setPlaceholderText(hint);
     edit->setTabChangesFocus(true);
     edit->setMinimumHeight(180);
-    m_form->addRow(rowLabel(label), withTail(edit));
+    addSetting(rowLabel(label), withTail(edit), false, Qt::AlignTop);
     addRow({edit});
     m_readers.push_back([key, edit](QJsonObject &o) { o.insert(key, edit->toPlainText()); });
 }
@@ -393,7 +667,7 @@ void PanePage::preview(const QString &label, std::function<QString(const QJsonOb
     view->setReadOnly(true);
     view->setMinimumHeight(260);
     view->setTabChangesFocus(true);
-    m_form->addRow(rowLabel(label), withTail(view));
+    addSetting(rowLabel(label), withTail(view), false, Qt::AlignTop);
     addRow({view});
     m_refreshers.push_back([this, view, make] { view->setPlainText(make(values())); });
 }
@@ -422,10 +696,12 @@ void PanePage::focusRow(int row)
     m_lastRow = qBound(0, row, int(rows.size()) - 1);
     QWidget *w = rows.at(m_lastRow).first();
     w->setFocus(Qt::OtherFocusReason);
-    if (m_lastRow == 0)
+    if (m_lastRow == 0) {
         m_scrolls.at(pane)->verticalScrollBar()->setValue(0);
-    else
-        m_scrolls.at(pane)->ensureWidgetVisible(w, 0, 60);
+    } else {
+        QWidget *card = settingRowOf(w);
+        m_scrolls.at(pane)->ensureWidgetVisible(card ? card : w, 0, 48);
+    }
 }
 
 // Category step
@@ -454,9 +730,22 @@ bool PanePage::locate(QWidget *w, int *row, int *column) const
 // Keyboard navigation
 bool PanePage::eventFilter(QObject *watched, QEvent *event)
 {
+    // Focus lights up the row card around the control and updates the key legend
+    if (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut) {
+        auto *w = qobject_cast<QWidget *>(watched);
+        const bool in = event->type() == QEvent::FocusIn;
+        if (QWidget *card = w ? settingRowOf(w) : nullptr) {
+            card->setProperty("active", in);
+            card->style()->unpolish(card);
+            card->style()->polish(card);
+        }
+        if (in && w)
+            updateLegend(w);
+        return false;
+    }
     if (event->type() != QEvent::KeyPress)
         return QWidget::eventFilter(watched, event);
-    
+
     auto *key = static_cast<QKeyEvent *>(event);
     if (key->modifiers() != Qt::NoModifier && key->modifiers() != Qt::KeypadModifier)
         return false;
