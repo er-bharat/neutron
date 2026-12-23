@@ -4,7 +4,11 @@
 
 #include <cmath>
 
+#include <QAbstractItemView>
 #include <QCheckBox>
+#include <QDate>
+#include <QDir>
+#include <QSet>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -633,6 +637,10 @@ void PanePage::choice(const QString &key, const QString &label,
                       const QList<QPair<QString, QString>> &items)
 {
     auto *combo = new QComboBox;
+    // Size to the row, not to the longest entry (long prefix names made this box wider than the others)
+    combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    combo->setMinimumContentsLength(8);
+    combo->view()->setTextElideMode(Qt::ElideMiddle);
     for (const auto &item : items)
         combo->addItem(item.first, item.second);
     combo->setCurrentIndex(qMax(0, combo->findData(m_values.value(key).toString())));
@@ -889,8 +897,8 @@ PanePage *makeSettingsPage(const QJsonObject &settings, int missingCount,
     p->pane("Proton");
     p->path("umuRun", "umu-run executable", false);
     p->path("protonPath", "Default Proton folder", true);
-    p->path("steamrt4", "steamrt4 folder", true);
-    p->path("prefixRoot", "Prefix root", true);
+    p->path("steamrt", "Steam Linux Runtime (steamrt) folder", true);
+    p->path("prefixRoot", "Prefix root", true, {}, "Each game gets <game>-<date> in here");
     
     for (const char *group : kOptionGroups) {
         p->pane("      " + QString(group)); // indented: Proton sub-page
@@ -1069,7 +1077,25 @@ PanePage *makeGamePage(const QJsonObject &settings, const QJsonObject &game)
     if (kind == "windows" || kind == "epic") {
         p->pane("Proton");
         p->path("protonPath", "Proton override", true);
-        p->path("prefix", "Prefix override", true);
+        // Switch to any prefix already in the prefix root, or start a fresh one for this game
+        const QString current = game.value("prefixName").toString();
+        QList<QPair<QString, QString>> prefixes;
+        QSet<QString> seen;
+        auto addPrefix = [&](const QString &label, const QString &name) {
+            if (name.isEmpty() || seen.contains(name))
+                return;
+            seen.insert(name);
+            prefixes.append(qMakePair(label, name));
+        };
+        addPrefix(current + "  (current)", current);
+        for (const QString &name : Launcher::prefixNames(settings))
+            addPrefix(name, name);
+        const QString fresh = Launcher::defaultPrefixName(game.value("name").toString(),
+                                                          QDate::currentDate());
+        addPrefix("New prefix: " + fresh, fresh);
+        if (!prefixes.isEmpty())
+            p->choice("prefixName", "Wine prefix", prefixes);
+        p->path("prefix", "Prefix override (any folder)", true);
         p->text("gameId", "GAMEID", "umu-default");
         p->text("store", "STORE");
         p->choice("protonVerb", "Proton verb",

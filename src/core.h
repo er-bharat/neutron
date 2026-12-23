@@ -1,5 +1,6 @@
 #pragma once
 #include <QByteArray>
+#include <QDate>
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
@@ -88,6 +89,10 @@ QString type(const QJsonObject &game);
 // The game's file or folder was moved or deleted
 bool missingFile(const QJsonObject &game);
 QString expandHome(QString path);
+// Folder name of a game's Wine prefix: "<game name>-<YYYY-MM-DD>"
+QString defaultPrefixName(const QString &gameName, const QDate &date);
+// Existing prefix folders (names only) inside the prefix root, for switching a game's prefix
+QStringList prefixNames(const QJsonObject &settings);
 LaunchSpec build(const QJsonObject &settings, const QJsonObject &game);
 bool linkRuntime(const QString &runtimeDir, QString *error);
 QString describe(const LaunchSpec &spec);

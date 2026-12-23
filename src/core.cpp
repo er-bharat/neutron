@@ -289,6 +289,106 @@ QString Store::artDir(const QString &gameId)
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/art/" + gameId;
 }
 
+// Wine prefix folder name
+QString Launcher::defaultPrefixName(const QString &gameName, const QDate &date)
+{
+    static const QRegularExpression unsafe("[^A-Za-z0-9]+");
+    QString slug = gameName.toLower();
+    slug.replace(unsafe, "-");
+    while (slug.startsWith('-'))
+        slug.remove(0, 1);
+    while (slug.endsWith('-'))
+        slug.chop(1);
+    if (slug.isEmpty())
+        slug = "game";
+    return slug + "-" + date.toString("yyyy-MM-dd");
+}
+
+// Prefix folders that exist in the prefix root
+QStringList Launcher::prefixNames(const QJsonObject &settings)
+{
+    const QString root = Launcher::expandHome(settings.value("prefixRoot").toString());
+    if (root.isEmpty())
+        return {};
+    return QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase);
+}
+
+namespace {
+
+// Old libraries named every prefix after the game's random id and kept the runtime folder
+// under "steamrt4". Give each prefix a readable "<game>-<date>" name (renaming the folder on
+// disk) and move the runtime folder to the "steamrt" setting. Returns true when anything changed.
+bool migratePrefixes(QJsonObject &settings, QList<QJsonObject> &games)
+{
+    bool changed = false;
+    if (settings.contains("steamrt4")) {
+        if (!settings.contains("steamrt"))
+            settings.insert("steamrt", settings.value("steamrt4"));
+        settings.remove("steamrt4");
+        changed = true;
+    }
+
+    const QString root = Launcher::expandHome(settings.value("prefixRoot").toString());
+    QSet<QString> used;
+    for (const QJsonObject &g : games)
+        if (!g.value("prefixName").toString().isEmpty())
+            used.insert(g.value("prefixName").toString());
+
+    for (QJsonObject &g : games) {
+        if (!g.value("prefixName").toString().isEmpty())
+            continue;
+        const QString kind = Launcher::type(g);
+        if (kind != "windows" && kind != "epic")
+            continue;
+        if (!g.value("prefix").toString().trimmed().isEmpty())
+            continue; // a hand-picked path stays as it is
+
+        const QString legacy = root.isEmpty() ? QString() : root + "/" + g.value("id").toString();
+        const QFileInfo old(legacy);
+        const bool hasOld = !legacy.isEmpty() && old.isDir();
+        QDateTime when = QDateTime::currentDateTime();
+        if (hasOld) {
+            // The date in the name is when the prefix was created
+            const QDateTime born = old.birthTime().isValid() ? old.birthTime() : old.lastModified();
+            if (born.isValid())
+                when = born;
+        }
+
+        const QString base = Launcher::defaultPrefixName(g.value("name").toString(), when.date());
+        if (!hasOld && !root.isEmpty()) {
+            // The folder may already carry its new name (renamed by an earlier start whose
+            // result was not saved): take the oldest unclaimed "<game>-<date>" folder
+            const QString slug = base.left(base.size() - 11);
+            const QRegularExpression made("^" + QRegularExpression::escape(slug)
+                                          + "-\\d{4}-\\d{2}-\\d{2}(-\\d+)?$");
+            for (const QString &dir : Launcher::prefixNames(settings)) {
+                if (made.match(dir).hasMatch() && !used.contains(dir)) {
+                    used.insert(dir);
+                    g.insert("prefixName", dir);
+                    changed = true;
+                    break;
+                }
+            }
+            if (!g.value("prefixName").toString().isEmpty())
+                continue;
+        }
+        QString name = base;
+        for (int n = 2; used.contains(name) || (!root.isEmpty() && QFileInfo::exists(root + "/" + name)); ++n)
+            name = base + "-" + QString::number(n);
+
+        // If the folder cannot be renamed the game keeps using it under the old name (see
+        // Launcher::build) and the move is tried again at the next start
+        if (hasOld && !QDir().rename(legacy, root + "/" + name))
+            continue;
+        used.insert(name);
+        g.insert("prefixName", name);
+        changed = true;
+    }
+    return changed;
+}
+
+} // namespace
+
 // Library loading
 void Store::load()
 {
@@ -342,23 +442,28 @@ void Store::load()
         settings.insert(it.key(), it.value());
     migrateEmulators(settings);
     games = list;
+    const bool migrated = migratePrefixes(settings, games);
 
     if (dbOk) {
         // Remember what the database holds so saving writes only what changed
         if (!importLegacy) {
             for (auto it = saved.begin(); it != saved.end(); ++it)
                 savedSettings.insert(it.key(), encodeValue(it.value()).toUtf8());
+            // What the database holds is the list as loaded, before migrations changed it,
+            // so that save() sees the migrated games as changed and writes them
             QSet<QString> taken;
-            for (int i = 0; i < games.size(); ++i) {
-                const QString id = rowId(games.at(i), i, taken);
+            for (int i = 0; i < list.size(); ++i) {
+                const QString id = rowId(list.at(i), i, taken);
                 taken.insert(id);
-                savedGames.insert(id, QByteArray::number(i) + ':' + jsonOf(games.at(i)).toUtf8());
+                savedGames.insert(id, QByteArray::number(i) + ':' + jsonOf(list.at(i)).toUtf8());
             }
         } else if (save()) {
             // Moved into the database: keep the old file as a backup
             QFile::rename(legacyJsonFile(), legacyJsonFile() + ".migrated");
         }
     }
+    if (migrated && !importLegacy)
+        save();
 }
 
 // Library saving: only rows that changed are written
@@ -486,6 +591,7 @@ QJsonObject Store::newGame(const QString &exePath)
         name = info.dir().dirName();
     return QJsonObject{{"id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
                        {"name", name},
+                       {"prefixName", Launcher::defaultPrefixName(name, QDate::currentDate())},
                        {"exe", info.absoluteFilePath()}};
 }
 
@@ -969,8 +1075,14 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
 
         QString prefix = Launcher::expandHome(g.value("prefix").toString());
         const QString root = Launcher::expandHome(s.value("prefixRoot").toString());
-        if (prefix.isEmpty() && !root.isEmpty())
-            prefix = root + "/" + g.value("id").toString();
+        if (prefix.isEmpty() && !root.isEmpty()) {
+            const QString id = g.value("id").toString();
+            const QString name = g.value("prefixName").toString().trimmed();
+            prefix = root + "/" + (name.isEmpty() ? id : name);
+            // Not renamed yet (see migratePrefixes): keep using the folder under its old name
+            if (!name.isEmpty() && !QFileInfo::exists(prefix) && QFileInfo(root + "/" + id).isDir())
+                prefix = root + "/" + id;
+        }
         if (!prefix.isEmpty())
             env.insert("WINEPREFIX", prefix);
 
@@ -1061,21 +1173,35 @@ LaunchSpec Launcher::build(const QJsonObject &s, const QJsonObject &g)
     return spec;
 }
 
-// steamrt4 folder link
+// umu looks for its runtime as ~/.local/share/umu/steamrt<N>. The link name is taken from the
+// chosen folder ("steamrt3", "SteamLinuxRuntime_4", "SteamLinuxRuntime_sniper" ...)
+static QString runtimeLinkName(const QString &folder)
+{
+    static const QRegularExpression numbered("^(?:steamrt|SteamLinuxRuntime_?)(\\d+)$",
+                                             QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch m = numbered.match(folder);
+    if (m.hasMatch())
+        return "steamrt" + m.captured(1);
+    if (folder.compare("SteamLinuxRuntime_sniper", Qt::CaseInsensitive) == 0)
+        return "steamrt3";
+    return "steamrt4";
+}
+
+// Steam Linux Runtime folder link
 bool Launcher::linkRuntime(const QString &runtimeDir, QString *error)
 {
+    if (runtimeDir.trimmed().isEmpty())
+        return true;
     const QString target = QDir::cleanPath(Launcher::expandHome(runtimeDir));
     const QString base =
         QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/umu";
-    const QString link = base + "/steamrt4";
+    const QString link = base + "/" + runtimeLinkName(QFileInfo(target).fileName());
     const QFileInfo current(link);
 
-    if (runtimeDir.trimmed().isEmpty())
-        return true;
     if (target == link)
         return true;
     if (!QFileInfo(target).isDir()) {
-        *error = "steamrt4 folder does not exist: " + target;
+        *error = "Steam Linux Runtime folder does not exist: " + target;
         return false;
     }
     if (current.isSymLink()) {
